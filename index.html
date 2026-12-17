@@ -23,8 +23,8 @@
   --ink: #e8edf3;
   --dim: #8b95a5;
   --faint: #5b6574;
-  --acc: #ff5c8a;
-  --acc-ink: #1a0610;
+  --acc: #ff7a1a;
+  --acc-ink: #1a0b02;
   --ok: #3ddc97;
   --warn: #ffb020;
   --bad: #ff5c5c;
@@ -130,10 +130,11 @@ button:disabled {
 }
 
 button.primary {
-  background: var(--acc);
-  border-color: var(--acc);
+  background: linear-gradient(180deg, #ff8f3d, #e8640c);
+  border-color: #ff8f3d;
   color: var(--acc-ink);
   font-weight: 700;
+  box-shadow: 0 4px 18px rgba(255, 122, 26, .35);
 }
 
 button.ghost {
@@ -219,7 +220,7 @@ header {
   align-items: center;
   gap: 10px;
   padding: 0 14px;
-  background: var(--panel);
+  background: radial-gradient(120% 220% at 15% -60%, rgba(255, 122, 26, .28), transparent 60%), var(--panel);
   border-bottom: 1px solid var(--line);
   position: relative;
   z-index: 1001;
@@ -595,7 +596,7 @@ input[type="checkbox"] {
   height: 8px;
   width: 140px;
   border-radius: 99px;
-  background: linear-gradient(90deg, #4fc3f7, #ffb020, #ff5c5c, #ff5c8a);
+  background: linear-gradient(90deg, #4fc3f7, #ffb020, #ff5c5c, #ff7a1a);
 }
 
 .legend .ends {
@@ -709,13 +710,13 @@ input[type="checkbox"] {
 .marker-cluster-small,
 .marker-cluster-medium,
 .marker-cluster-large {
-  background: rgba(255, 92, 138, .25) !important;
+  background: rgba(255, 122, 26, .25) !important;
 }
 
 .marker-cluster-small div,
 .marker-cluster-medium div,
 .marker-cluster-large div {
-  background: rgba(255, 92, 138, .85) !important;
+  background: rgba(255, 122, 26, .85) !important;
   color: var(--acc-ink);
   font-weight: 700;
 }
@@ -1452,7 +1453,7 @@ details.raw summary {
 
 .safety-box {
   border-left: 4px solid var(--acc);
-  background: #1a1016;
+  background: #1d130b;
   padding: 12px 14px;
   border-radius: 8px;
   font-size: 14px;
@@ -1697,6 +1698,114 @@ a.offline {
   border-radius: 4px;
 }
 
+.modal-card {
+  box-shadow: 0 0 0 1px rgba(255, 122, 26, .12), 0 20px 60px rgba(0, 0, 0, .6), 0 0 80px rgba(255, 122, 26, .08);
+}
+
+/* Spot cards with a satellite close-up */
+.list li.spot {
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+}
+
+.thumb {
+  position: relative;
+  width: 76px;
+  height: 64px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0d1117;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transform: scale(1.4);
+}
+
+.thumb .score-badge {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  width: auto;
+  height: auto;
+  min-width: 28px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  font-size: 13px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .6);
+}
+
+.thumb .score-badge small {
+  display: none;
+}
+
+.thumb .rank {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  background: rgba(0, 0, 0, .75);
+  color: #fff;
+  font: 700 11px/1 var(--font);
+  padding: 3px 5px;
+  border-radius: 5px;
+}
+
+.drawer-hero {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  background: #0d1117;
+}
+
+.drawer-hero img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.drawer-hero::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  border: 3px solid var(--acc);
+  box-shadow: 0 0 14px var(--acc);
+}
+
+.drawer-hero span {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  background: rgba(0, 0, 0, .7);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.tag.mine {
+  color: var(--acc);
+  border-color: #5a3010;
+}
+
+.fab {
+  position: absolute;
+  right: 12px;
+  bottom: 28px;
+  z-index: 805;
+  border-radius: 999px;
+  padding: 12px 18px;
+  min-height: 48px;
+}
+
 @media print {
   header,
   #side,
@@ -1728,9 +1837,9 @@ a.offline {
 <header>
   <div class="brand">
     <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
-      <rect x="3" y="11" width="24" height="16" rx="1" fill="none" stroke="#ff5c8a" stroke-width="2"/>
-      <path d="M3 11 L15 3 L27 11" fill="none" stroke="#ff5c8a" stroke-width="2"/>
-      <path d="M8 16 h4 v4 h-4z M18 16 h4 v4 h-4z" fill="#ff5c8a" opacity=".6"/>
+      <rect x="3" y="11" width="24" height="16" rx="1" fill="none" stroke="#ff7a1a" stroke-width="2"/>
+      <path d="M3 11 L15 3 L27 11" fill="none" stroke="#ff7a1a" stroke-width="2"/>
+      <path d="M8 16 h4 v4 h-4z M18 16 h4 v4 h-4z" fill="#ff7a1a" opacity=".6"/>
       <path d="M13 27 v-6 h4 v6" fill="none" stroke="#e8edf3" stroke-width="1.5"/>
       <path d="M20 5 L24 1" stroke="#e8edf3" stroke-width="1.5"/>
     </svg>
@@ -2059,6 +2168,7 @@ a.offline {
     </div>
     <div class="compare-line hidden" id="compareLine"></div>
     <div class="start-pick-hint hidden" id="pickHint">Tap the map to set your trip start</div>
+    <button class="primary fab" id="addSpotBtn" title="Add your own spot (or right-click / long-press the map)">+ Add spot</button>
     <div class="offline-banner hidden" id="offlineBanner">Map tiles need internet. Your spots still work.</div>
   </div>
 </div>
@@ -2112,15 +2222,15 @@ a.offline {
     <h2 id="onboardTitle">Scout Austin's abandoned places — from your couch first.</h2>
     <div class="onboard-steps">
       <div>
-        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><circle cx="17" cy="17" r="10" fill="none" stroke="#ff5c8a" stroke-width="3"/><path d="M25 25l9 9" stroke="#ff5c8a" stroke-width="3" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><circle cx="17" cy="17" r="10" fill="none" stroke="#ff7a1a" stroke-width="3"/><path d="M25 25l9 9" stroke="#ff7a1a" stroke-width="3" stroke-linecap="round"/></svg>
         <p><b>Scan</b> — pull every abandoned, disused and ruined place from OpenStreetMap.</p>
       </div>
       <div>
-        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><rect x="5" y="8" width="13" height="24" fill="#4fc3f7" opacity=".6"/><rect x="22" y="8" width="13" height="24" fill="#ff5c8a" opacity=".6"/><path d="M20 4v32" stroke="#e8edf3" stroke-width="2"/></svg>
+        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><rect x="5" y="8" width="13" height="24" fill="#4fc3f7" opacity=".6"/><rect x="22" y="8" width="13" height="24" fill="#ff7a1a" opacity=".6"/><path d="M20 4v32" stroke="#e8edf3" stroke-width="2"/></svg>
         <p><b>Check</b> — cross-check with city permits and code cases, and compare old satellite photos.</p>
       </div>
       <div>
-        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><path d="M6 32 L16 14 L24 24 L34 8" fill="none" stroke="#ffb020" stroke-width="3" stroke-dasharray="4 3"/><circle cx="6" cy="32" r="3" fill="#e8edf3"/><circle cx="34" cy="8" r="3" fill="#ff5c8a"/></svg>
+        <svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><path d="M6 32 L16 14 L24 24 L34 8" fill="none" stroke="#ffb020" stroke-width="3" stroke-dasharray="4 3"/><circle cx="6" cy="32" r="3" fill="#e8edf3"/><circle cx="34" cy="8" r="3" fill="#ff7a1a"/></svg>
         <p><b>Plan</b> — rate, take notes, and build a route for your next trip.</p>
       </div>
     </div>
@@ -2150,6 +2260,46 @@ a.offline {
   </div>
 </div>
 
+<!-- =========================================================
+     Add your own spot
+     ========================================================= -->
+<div class="modal" id="addSpotModal" role="dialog" aria-modal="true" aria-labelledby="addSpotTitle">
+  <div class="modal-card" style="width:min(480px,100%)">
+    <h2 id="addSpotTitle">Add your own spot</h2>
+    <div class="stack">
+      <div class="tiny muted" id="addSpotWhere"></div>
+      <div class="field">
+        <label for="addSpotName">Name</label>
+        <input type="text" id="addSpotName" maxlength="120" placeholder="e.g. Old feed mill on FM 1431">
+      </div>
+      <div class="field">
+        <label for="addSpotCat">What is it?</label>
+        <select id="addSpotCat">
+          <option value="abandoned">Abandoned building</option>
+          <option value="ruins">Ruins</option>
+          <option value="disused">Disused / empty</option>
+          <option value="closed">Recently closed business</option>
+          <option value="underground">Underground / bunker</option>
+          <option value="landmark">Old structure</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="addSpotKind">What was it? (optional)</label>
+        <input type="text" id="addSpotKind" maxlength="80" placeholder="school, motel, silo, church…">
+      </div>
+      <div class="field">
+        <label for="addSpotNote">Notes (optional)</label>
+        <textarea id="addSpotNote" maxlength="2000" placeholder="What you saw, when you checked…"></textarea>
+      </div>
+      <p class="tiny muted" style="margin:0">Saved only in this browser. Tip: drag the map to fine-tune the point before you add it.</p>
+    </div>
+    <div class="row" style="margin-top:14px;justify-content:flex-end">
+      <button id="addSpotCancel">Cancel</button>
+      <button id="addSpotSave" class="primary">Add spot</button>
+    </div>
+  </div>
+</div>
+
 <!-- Basic table shown only if the map libraries fail to load -->
 <div class="modal" id="noLibModal" role="alert">
   <div class="modal-card">
@@ -2171,7 +2321,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.2.0';
+const APP_VERSION = '3.3.0';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -2531,6 +2681,14 @@ function bboxArea(b) {
   const h = haversine(b.minlat, b.minlon, b.maxlat, b.minlon, EARTH_M);
   const w = haversine(b.minlat, b.minlon, b.minlat, b.maxlon, EARTH_M);
   return h * w;
+}
+
+/* A free, keyless satellite close-up of a point (about 200 × 200 m), from Esri. */
+function satTileUrl(lat, lon) {
+  const dLon = 0.0012;
+  const dLat = 0.0009;
+  const bbox = [lon - dLon, lat - dLat, lon + dLon, lat + dLat].map((n) => n.toFixed(6)).join(',');
+  return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=${bbox}&bboxSR=4326&imageSR=3857&size=480,360&format=jpg&f=image`;
 }
 
 function inBbox(lat, lon, bbox) {
@@ -4365,7 +4523,7 @@ function drawHeat(list) {
     blur: 22,
     maxZoom: 15,
     minOpacity: 0.3,
-    gradient: { 0.2: '#4fc3f7', 0.45: '#ffb020', 0.7: '#ff5c5c', 1: '#ff5c8a' }
+    gradient: { 0.2: '#4fc3f7', 0.45: '#ffb020', 0.7: '#ff5c5c', 1: '#ff7a1a' }
   }).addTo(map);
 }
 
@@ -4440,7 +4598,7 @@ function drawSelection() {
   if (!s) return;
   L.circle([s.lat, s.lon], {
     radius: matchRadius(s),
-    color: '#ff5c8a',
+    color: '#ff7a1a',
     weight: 1,
     dashArray: '4 4',
     fill: false,
@@ -4448,7 +4606,7 @@ function drawSelection() {
   }).addTo(layers.selection);
   if (s.outline) {
     const latlngs = s.outline.map((ring) => ring.map((p) => [p.lat, p.lon]));
-    const style = { color: '#ff5c8a', weight: 3, fillOpacity: 0.12, interactive: false };
+    const style = { color: '#ff7a1a', weight: 3, fillOpacity: 0.12, interactive: false };
     (s.area > 0 ? L.polygon(latlngs, style) : L.polyline(latlngs, style)).addTo(layers.selection);
   }
 }
@@ -4586,7 +4744,7 @@ function drawTrip() {
   const start = tripStartPoint();
   const pts = [[start.lat, start.lon], ...stops.map((s) => [s.lat, s.lon])];
   if (S.settings.tripReturn) pts.push([start.lat, start.lon]);
-  L.polyline(pts, { color: '#ff5c8a', weight: 3, opacity: 0.85, dashArray: '8 6', interactive: false })
+  L.polyline(pts, { color: '#ff7a1a', weight: 3, opacity: 0.85, dashArray: '8 6', interactive: false })
     .addTo(layers.trip);
   L.marker([start.lat, start.lon], {
     icon: L.divIcon({ className: '', html: '<div class="start-icon" style="width:34px;height:22px">GO</div>', iconSize: [34, 22], iconAnchor: [17, 11] }),
@@ -4661,7 +4819,7 @@ const drawBox = {
     e.preventDefault();
     drawBox.start = map.mouseEventToLatLng(e);
     if (drawBox.rect) map.removeLayer(drawBox.rect);
-    drawBox.rect = L.rectangle([drawBox.start, drawBox.start], { color: '#ff5c8a', weight: 2, dashArray: '6 4', fillOpacity: 0.08 }).addTo(map);
+    drawBox.rect = L.rectangle([drawBox.start, drawBox.start], { color: '#ff7a1a', weight: 2, dashArray: '6 4', fillOpacity: 0.08 }).addTo(map);
     map.getContainer().addEventListener('pointermove', drawBox.onMove);
     window.addEventListener('pointerup', drawBox.onUp);
   },
@@ -4969,6 +5127,7 @@ function rowBadges(s) {
   else if (s.flags.activeOwner) out.push('<span class="tag permit" title="Recent construction permits — someone is working on or managing this property.">ACTIVE PERMITS</span>');
   if (s.flags.openCodeCase) out.push('<span class="tag permit" title="The city has an open case here. Inspectors may visit.">CODE CASE</span>');
   if (n.rating) out.push(`<span class="tag" title="Your rating">${'★'.repeat(n.rating)}</span>`);
+  if (s.tags && s.tags.added_by === 'me') out.push('<span class="tag mine">MY SPOT</span>');
   return out.join(' ');
 }
 
@@ -4978,7 +5137,11 @@ function rowHtml(s, distKey, rank) {
   const size = s.area ? fmtArea(s.area) : '';
   const inTrip = S.trip.includes(s.id);
   return `<li class="spot ${S.selectedId === s.id ? 'active' : ''}" data-id="${esc(s.id)}" tabindex="-1">
-    <div class="score-badge" style="background:${s.ghost ? '#5b6574' : scoreColor(s.score)}" title="How promising this spot looks from public data. Not a safety or legal rating.">${rank ? `<small style="font-size:10px">#${rank}</small>` : ''}${s.score}</div>
+    <div class="thumb">
+      <img src="${esc(satTileUrl(s.lat, s.lon))}" alt="" loading="lazy" decoding="async">
+      ${rank ? `<span class="rank">#${rank}</span>` : ''}
+      <div class="score-badge" style="background:${s.ghost ? '#5b6574' : scoreColor(s.score)}" title="How promising this spot looks from public data. Not a safety or legal rating.">${s.score}</div>
+    </div>
     <div>
       <b>${esc(spotTitle(s))}</b>
       <small>${esc(s.kind)}${size ? ` · ${esc(size)}` : ''}</small>
@@ -5228,6 +5391,7 @@ function renderDrawer() {
     `<tr><td>${esc(k)}</td><td>${isPrivateTag(k) ? '<i class="muted">hidden for privacy</i>' : esc(v)}</td></tr>`).join('');
 
   $('drawerBody').innerHTML = `
+    <div class="drawer-hero"><img src="${esc(satTileUrl(s.lat, s.lon))}" alt="Satellite close-up of this spot"><span>Satellite · Esri</span></div>
     ${banners.join('')}
 
     <section class="drawer-section">
@@ -5331,6 +5495,7 @@ function renderDrawer() {
       <div>${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}</div>
       ${s.firstSeen ? `<div>First seen in your scans ${esc(fmtDate(s.firstSeen))} · last seen ${esc(fmtDate(s.lastSeen))}</div>` : ''}
       <div>${esc(s.id)}</div>
+      ${s.tags && s.tags.added_by === 'me' ? '<button class="small danger" data-act="deleteMine">Delete this spot</button>' : ''}
     </section>`;
   loadStreetPhotos(s);
 }
@@ -5458,6 +5623,9 @@ function onDrawerClick(e) {
       renderDrawer();
       break;
     }
+    case 'deleteMine':
+      deleteMySpot(s.id);
+      break;
     case 'civicAll':
       S.ui.civicAll = s.id;
       renderDrawer();
@@ -6762,6 +6930,79 @@ async function clearScans() {
 <script>
 'use strict';
 /* =========================================================================
+   Your own spots: right-click / long-press the map, or the "+ Add spot" button
+   ========================================================================= */
+let addSpotAt = null;
+
+function openAddSpot(lat, lon) {
+  addSpotAt = { lat, lon };
+  $('addSpotWhere').textContent = `At ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  $('addSpotName').value = '';
+  $('addSpotKind').value = '';
+  $('addSpotNote').value = '';
+  openModal('addSpotModal');
+}
+
+function saveMySpot() {
+  if (!addSpotAt) return;
+  const name = $('addSpotName').value.trim().slice(0, 120);
+  const cat = $('addSpotCat').value;
+  const kindText = $('addSpotKind').value.trim().toLowerCase().slice(0, 80);
+  const label = { abandoned: 'abandoned', ruins: 'ruined', disused: 'disused', closed: 'closed', underground: 'underground', landmark: 'old' }[cat] || '';
+  const kind = kindText ? `${label} ${kindText}`.trim() : ({ abandoned: 'abandoned building', ruins: 'ruins', disused: 'disused building', closed: 'closed business', underground: 'underground place', landmark: 'old structure' }[cat]);
+  const id = hashId(addSpotAt.lat, addSpotAt.lon, `${name}|${Date.now()}`);
+  const tags = { added_by: 'me', name, description: kindText };
+  const spot = hydrateSpot({
+    id,
+    osmType: 'import',
+    lat: addSpotAt.lat,
+    lon: addSpotAt.lon,
+    cat,
+    tags,
+    name,
+    kind,
+    interesting: interestingMatches({ k: kindText, name }),
+    area: 0,
+    outline: null,
+    source: 'import',
+    firstSeen: Date.now(),
+    lastSeen: Date.now()
+  });
+  S.spots.push(spot);
+  S.byId.set(id, spot);
+  const note = $('addSpotNote').value.trim();
+  if (note) patchNote(id, { note: note.slice(0, 10000) });
+  persistImports();
+  closeModal('addSpotModal');
+  S.enabledCats.add(cat);
+  linkCivic();
+  scoreAll();
+  refreshAll();
+  openDrawer(id, { fly: false });
+  toast('Spot added', 'ok');
+}
+
+async function deleteMySpot(id) {
+  const ok = await askUser('Delete this spot?', 'It will be removed from your map. Your notes for it are removed too.', [
+    { label: 'Cancel', value: false },
+    { label: 'Delete', value: true, kind: 'danger' }
+  ]);
+  if (!ok) return;
+  S.spots = S.spots.filter((s) => s.id !== id);
+  S.byId.delete(id);
+  delete S.notes[id];
+  LS.set(KEYS.notes, S.notes);
+  S.trip = S.trip.filter((x) => x !== id);
+  saveTrip();
+  persistImports();
+  closeDrawer();
+  refreshAll();
+  toast('Spot deleted');
+}
+</script>
+<script>
+'use strict';
+/* =========================================================================
    Keyboard shortcuts, onboarding, event wiring, offline handling, boot
    ========================================================================= */
 
@@ -7232,6 +7473,18 @@ function wire() {
       renderHistory();
     }
   });
+
+  // Your own spots
+  map.on('contextmenu', (e) => {
+    if (drawBox.active || S.pickingStart) return;
+    openAddSpot(e.latlng.lat, e.latlng.lng);
+  });
+  $('addSpotBtn').addEventListener('click', () => {
+    const c = map.getCenter();
+    openAddSpot(c.lat, c.lng);
+  });
+  $('addSpotSave').addEventListener('click', saveMySpot);
+  $('addSpotCancel').addEventListener('click', () => closeModal('addSpotModal'));
 
   // Map tools (folded behind one "Layers" button on phones)
   $('toolsToggle').addEventListener('click', () => {
