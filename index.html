@@ -2073,6 +2073,7 @@ a.offline {
         <label class="check"><input type="checkbox" id="lyLegend" checked> Legend</label>
         <label class="check"><input type="checkbox" id="lyRail"> Abandoned rail lines and roads</label>
         <label class="check"><input type="checkbox" id="lyLandmarks"> Include old structures (historic buildings, silos, water towers) in scans</label>
+        <label class="check"><input type="checkbox" id="lyExtra"> Add EPA brownfields, USGS old mines and Wikidata closed places to scans</label>
       </div>
 
       <div class="section-title">Saved scans</div>
@@ -2391,7 +2392,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.7.0';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -2511,6 +2512,7 @@ const DEFAULT_SETTINGS = {
   landmarks: true,
   mapillaryToken: '',
   startAtMe: true,
+  extraSources: true,
   hideGhosts: false,
   base: 'sat',
   cluster: true,
@@ -3610,11 +3612,15 @@ async function runScan() {
   const t0 = performance.now();
 
   deadEndpoints = new Set();
+  let extra = { spots: [], report: [] };
+  const extraJob = fetchExtraSources(target.bbox).then((r) => { extra = r; return r; }).catch(() => extra);
   try {
     let shownOnce = false;
-    const result = await scanTiles(target, (json, total) => {
+    let result;
+    try {
+      result = await scanTiles(target, (json, total) => {
       // Show spots as they come in, without saving yet.
-      const partial = parseOverpass(json);
+      const partial = [...parseOverpass(json), ...extra.spots];
       const imported = S.spots.filter((s) => s.source === 'import');
       S.spots = [...partial, ...imported];
       S.byId = new Map(S.spots.map((s) => [s.id, s]));
@@ -3626,10 +3632,18 @@ async function runScan() {
         map.fitBounds(L.latLngBounds(target.bbox.slice(0, 2), target.bbox.slice(2)));
       }
       if (total.count > 1) setStatus(`Found ${partial.length.toLocaleString()} spots so far · area ${total.done} of ${total.count}…`);
-    });
+      });
+    } catch (e) {
+      // Map servers down: still show the extra sources if they came through.
+      await extraJob;
+      if (e.cancelled || !extra.spots.length) throw e;
+      result = { json: { elements: [] }, host: 'extra sources only', bytes: 0, failed: 1, tiles: 1 };
+      toast('The OpenStreetMap servers are busy, so this scan only has EPA, USGS and Wikidata spots. Scan again later for the rest.', 'err');
+    }
+    await extraJob;
     setStatus('Parsing map data…');
     const tParse = performance.now();
-    const spots = parseOverpass(result.json);
+    const spots = [...parseOverpass(result.json), ...extra.spots];
     const parseMs = performance.now() - tParse;
     const meta = {
       id: `${target.area}-${Date.now()}`,
@@ -3646,7 +3660,7 @@ async function runScan() {
     applyScan(spots, meta, true);
     await cacheScan();
     setProgress(100);
-    setStatus(`Live: ${spots.length.toLocaleString()} spots in ${target.label} · ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`);
+    setStatus(`Live: ${spots.length.toLocaleString()} spots in ${target.label} · ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${extra.report.length ? ` · ${extra.report.join(' · ')}` : ''}`);
     if (changes.hadPrevious) {
       toast(`${changes.added} new spots since your last scan · ${changes.removed} no longer tagged`, 'ok');
     } else {
@@ -3753,7 +3767,7 @@ async function trackChanges(spots, bbox) {
     // Spots that dropped out of OSM inside this bbox become ghosts for 30 days.
     const keptGhosts = (prev.ghosts || []).filter((g) => now - g.ghostSince < 30 * 86400000 && !ids.has(g.id));
     const newGhosts = prev.spots
-      .filter((p) => !ids.has(p.id) && p.source === 'osm' && inBbox(p.lat, p.lon, bbox))
+      .filter((p) => !ids.has(p.id) && (p.source === 'osm' || p.source === 'ext') && inBbox(p.lat, p.lon, bbox))
       .map((p) => ({ ...p, ghost: true, ghostSince: now }));
     out.removed = newGhosts.length;
     S.ghosts = [...keptGhosts, ...newGhosts];
@@ -3788,6 +3802,154 @@ function bboxOverlap(a, b) {
   return areaB > 0 ? inter / areaB : 0;
 }
 
+/* ---------------------------------------------------------------------------
+   Extra free sources, queried straight from the browser:
+   EPA brownfields, USGS old mines and quarries, Wikidata closed places.
+   --------------------------------------------------------------------------- */
+const EXTRA_SOURCES = {
+  epa: 'https://geopub.epa.gov/ArcGIS/rest/services/EMEF/efpoints/MapServer/5',
+  mrds: 'https://energy.usgs.gov/arcgis/rest/services/MRData/Mineral_Resource_Data_System/MapServer/3',
+  wikidata: 'https://query.wikidata.org/sparql'
+};
+
+function arcgisQueryUrl(base, bbox, fields) {
+  const [s, w, n, e] = bbox;
+  const u = new URL(`${base}/query`);
+  u.searchParams.set('where', '1=1');
+  u.searchParams.set('geometry', JSON.stringify({ xmin: w, ymin: s, xmax: e, ymax: n, spatialReference: { wkid: 4326 } }));
+  u.searchParams.set('geometryType', 'esriGeometryEnvelope');
+  u.searchParams.set('inSR', '4326');
+  u.searchParams.set('spatialRel', 'esriSpatialRelIntersects');
+  u.searchParams.set('outFields', fields);
+  u.searchParams.set('outSR', '4326');
+  u.searchParams.set('resultRecordCount', '2000');
+  u.searchParams.set('f', 'json');
+  return u.toString();
+}
+
+function extSpot(id, lat, lon, cat, name, kind, tags) {
+  if (!isFinite(lat) || !isFinite(lon)) return null;
+  return hydrateSpot({
+    id,
+    osmType: 'ext',
+    lat,
+    lon,
+    cat,
+    tags,
+    name: String(name || '').slice(0, 120),
+    kind,
+    interesting: interestingMatches({ ...tags, name }),
+    area: 0,
+    outline: null,
+    source: 'ext'
+  });
+}
+
+async function fetchEpaBrownfields(bbox) {
+  const text = await fetchWithProgress(arcgisQueryUrl(EXTRA_SOURCES.epa, bbox,
+    'registry_id,primary_name,location_address,city_name,latitude,longitude,facility_url'), { timeoutMs: 30000 });
+  const j = JSON.parse(text);
+  if (j.error) throw new Error(j.error.message);
+  return (j.features || []).map((f) => {
+    const a = f.attributes || {};
+    const lat = Number(a.latitude ?? (f.geometry && f.geometry.y));
+    const lon = Number(a.longitude ?? (f.geometry && f.geometry.x));
+    return extSpot(`epa/${a.registry_id}`, lat, lon, 'brownfield', titleCase(String(a.primary_name || '').toLowerCase()),
+      'EPA brownfield site', {
+        source: 'EPA ACRES brownfields',
+        'addr:full': [a.location_address, a.city_name].filter(Boolean).join(', '),
+        source_url: safeUrl(a.facility_url || '')
+      });
+  }).filter(Boolean);
+}
+
+async function fetchOldMines(bbox) {
+  const text = await fetchWithProgress(arcgisQueryUrl(EXTRA_SOURCES.mrds, bbox, 'dep_id,site_name,dev_stat,code_list,url'), { timeoutMs: 30000 });
+  const j = JSON.parse(text);
+  if (j.error) throw new Error(j.error.message);
+  return (j.features || [])
+    .filter((f) => /past producer/i.test((f.attributes || {}).dev_stat || ''))
+    .map((f) => {
+      const a = f.attributes || {};
+      const g = f.geometry || {};
+      const name = a.site_name && !/^unnamed/i.test(a.site_name) ? a.site_name : '';
+      const isMine = /mine|shaft|adit/i.test(a.site_name || '');
+      return extSpot(`mrds/${a.dep_id}`, Number(g.y), Number(g.x), isMine ? 'underground' : 'landmark', name,
+        isMine ? 'old mine' : 'old quarry or pit', {
+          source: 'USGS Mineral Resources Data System',
+          commodity: String(a.code_list || '').trim(),
+          status: 'past producer',
+          source_url: safeUrl(a.url || '')
+        });
+    }).filter(Boolean);
+}
+
+const WIKIDATA_SKIP = /road|street|highway|railway station|tram stop|bus stop|bridge|route|line|district|neighbo|census|county|city|town|company|business|organization|team|band|event|award/i;
+
+async function fetchWikidataClosed(bbox) {
+  const [s, w, n, e] = bbox;
+  const q = `SELECT ?item ?itemLabel ?coord ?closed ?typeLabel WHERE {
+  SERVICE wikibase:box { ?item wdt:P625 ?coord .
+    bd:serviceParam wikibase:cornerSouthWest "Point(${w} ${s})"^^geo:wktLiteral .
+    bd:serviceParam wikibase:cornerNorthEast "Point(${e} ${n})"^^geo:wktLiteral . }
+  { ?item wdt:P3999 ?closed } UNION { ?item wdt:P576 ?closed } UNION { ?item wdt:P582 ?closed }
+  FILTER(?closed <= NOW())
+  OPTIONAL { ?item wdt:P31 ?type }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+} LIMIT 600`;
+  const text = await fetchWithProgress(`${EXTRA_SOURCES.wikidata}?format=json&query=${encodeURIComponent(q)}`, { timeoutMs: 30000 });
+  const rows = JSON.parse(text).results.bindings;
+  const byItem = new Map();
+  for (const r of rows) {
+    const id = r.item.value.split('/').pop();
+    const cur = byItem.get(id) || { id, name: r.itemLabel && r.itemLabel.value, coord: r.coord.value, types: new Set(), year: null };
+    if (r.typeLabel) cur.types.add(r.typeLabel.value);
+    const y = Number(String(r.closed && r.closed.value).slice(0, 4));
+    if (y && (!cur.year || y > cur.year)) cur.year = y;
+    byItem.set(id, cur);
+  }
+  const out = [];
+  for (const it of byItem.values()) {
+    const types = [...it.types];
+    if (!types.length || types.some((t) => WIKIDATA_SKIP.test(t))) continue;
+    if (!it.name || /^Q\d+$/.test(it.name)) continue;
+    const m = it.coord.match(/Point\(([-\d.]+) ([-\d.]+)\)/);
+    if (!m) continue;
+    const type = types[0];
+    out.push(extSpot(`wd/${it.id}`, Number(m[2]), Number(m[1]), 'closed', it.name,
+      `closed ${type}${it.year ? ` (${it.year})` : ''}`, {
+        source: 'Wikidata',
+        end_date: it.year ? String(it.year) : '',
+        wikidata: it.id,
+        source_url: `https://www.wikidata.org/wiki/${it.id}`
+      }));
+  }
+  return out.filter(Boolean);
+}
+
+/* Run all extra sources side by side; a source that fails just adds nothing. */
+async function fetchExtraSources(bbox) {
+  if (!S.settings.extraSources) return { spots: [], report: [] };
+  const jobs = [
+    ['EPA brownfields', fetchEpaBrownfields],
+    ['USGS old mines', fetchOldMines],
+    ['Wikidata closed places', fetchWikidataClosed]
+  ];
+  const results = await Promise.allSettled(jobs.map(([, fn]) => fn(bbox)));
+  const spots = [];
+  const report = [];
+  results.forEach((r, i) => {
+    if (r.status === 'fulfilled') {
+      spots.push(...r.value);
+      report.push(`${jobs[i][0]}: ${r.value.length}`);
+    } else {
+      console.warn(jobs[i][0], r.reason);
+      report.push(`${jobs[i][0]}: unavailable`);
+    }
+  });
+  return { spots, report };
+}
+
 /* Replace the current spot set, keep imported spots and ghosts, re-link city data. */
 function applyScan(spots, meta, fit = false) {
   const imported = S.spots.filter((s) => s.source === 'import');
@@ -3815,7 +3977,7 @@ async function cacheScan() {
   const record = {
     id: S.scanMeta.id || `${S.scanMeta.area}-${S.scanMeta.at}`,
     meta: S.scanMeta,
-    spots: S.spots.filter((s) => s.source === 'osm' && !s.ghost).map(stripSpot),
+    spots: S.spots.filter((s) => (s.source === 'osm' || s.source === 'ext') && !s.ghost).map(stripSpot),
     ghosts: (S.ghosts || []).map(stripSpot)
   };
   try {
@@ -4405,6 +4567,15 @@ function spotSignals(s) {
   if (t.access && /private|no/.test(t.access)) out.push({ level: 'warn', text: `OSM marks access as ${t.access}.` });
   if (t.barrier || t.fence_type) out.push({ level: 'warn', text: 'Mapped with a fence or barrier.' });
   if (s.cat === 'brownfield') out.push({ level: 'warn', text: 'Brownfield land can have soil or chemical contamination.' });
+  if (t.source === 'EPA ACRES brownfields') {
+    out.push({ level: 'warn', text: 'EPA brownfield record: the site had suspected contamination and got cleanup or assessment money. Many have since been cleaned up and rebuilt — check the satellite photo.' });
+  }
+  if (t.source === 'USGS Mineral Resources Data System') {
+    out.push({ level: 'warn', text: 'Old USGS mining record, often decades old. Old pits and quarries can have sheer drops, loose rock and deep water.' });
+  }
+  if (t.source === 'Wikidata') {
+    out.push({ level: '', text: 'From Wikidata: this place has a recorded closing date. The building may have been reused or torn down since.' });
+  }
   if (s.cat === 'underground') {
     out.push({ level: 'bad', text: 'Underground spaces are the most dangerous kind: bad air (low oxygen, gases), flooding, collapse and no phone signal. Many Austin caves are protected habitat and closed to the public. Look from the map only.' });
   }
@@ -5415,7 +5586,8 @@ function linkFor(s) {
     ['Texas Historic Sites Atlas', 'https://atlas.thc.texas.gov/'],
     isOsm ? ['OSM record', `https://www.openstreetmap.org/${type}/${osmId}`] : null,
     isOsm ? ['Edit in OSM', `https://www.openstreetmap.org/edit?${type}=${osmId}`] : null,
-    ['Austin permit lookup', 'https://abc.austintexas.gov/']
+    ['Austin permit lookup', 'https://abc.austintexas.gov/'],
+    s.tags && s.tags.source_url ? [`Source record (${s.tags.source || 'source'})`, s.tags.source_url] : null
   ].filter(Boolean);
 }
 
@@ -8102,6 +8274,12 @@ function wire() {
     saveSettings();
     drawRailLines();
     if (S.settings.showRail && !PARSE_STATS.lines.length) toast('Rail lines come from the next scan.');
+  });
+  $('lyExtra').checked = !!S.settings.extraSources;
+  $('lyExtra').addEventListener('change', () => {
+    S.settings.extraSources = $('lyExtra').checked;
+    saveSettings();
+    toast('This applies from your next scan.');
   });
   $('lyLandmarks').addEventListener('change', () => {
     S.settings.landmarks = $('lyLandmarks').checked;
