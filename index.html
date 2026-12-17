@@ -2392,7 +2392,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.7.0';
+const APP_VERSION = '3.7.1';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -3884,7 +3884,7 @@ async function fetchOldMines(bbox) {
     }).filter(Boolean);
 }
 
-const WIKIDATA_SKIP = /road|street|highway|railway station|tram stop|bus stop|bridge|route|line|district|neighbo|census|county|city|town|company|business|organization|team|band|event|award/i;
+const WIKIDATA_SKIP = /road|street|highway|railway station|tram stop|bus stop|bridge|route|line|district|neighbo|census|county|city|town|company|business|organization|team|band|event|award|grand prix|match play|tournament|race|round|season|edition|championship|festival|conference|election|game|match|competition|series|club|league/i;
 
 async function fetchWikidataClosed(bbox) {
   const [s, w, n, e] = bbox;
