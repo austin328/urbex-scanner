@@ -2066,6 +2066,7 @@ a.offline {
 
       <div class="section-title">Map overlays</div>
       <div class="card stack">
+        <label class="check"><input type="checkbox" id="lyStartAtMe"> Open the map where I am (location is never saved)</label>
         <label class="check"><input type="checkbox" id="lyCluster" checked> Cluster markers when zoomed out</label>
         <label class="check"><input type="checkbox" id="lyHeat"> Density heatmap</label>
         <label class="check"><input type="checkbox" id="lyOutline"> Building outlines</label>
@@ -2390,7 +2391,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.5.0';
+const APP_VERSION = '3.6.0';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -2509,6 +2510,7 @@ const DEFAULT_SETTINGS = {
   showRail: false,
   landmarks: true,
   mapillaryToken: '',
+  startAtMe: true,
   hideGhosts: false,
   base: 'sat',
   cluster: true,
@@ -7494,6 +7496,25 @@ async function renderMiniCompare(s) {
    --------------------------------------------------------------------------- */
 let myLocationMarker = null;
 
+/* Show the user's location as a blue dot. Location is used for this visit only. */
+function showMyLocation(lat, lon) {
+  if (myLocationMarker) map.removeLayer(myLocationMarker);
+  myLocationMarker = L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#4fc3f7', fillOpacity: 1 })
+    .bindTooltip('You are here')
+    .addTo(map);
+}
+
+/* On startup: open the map where you are (asks the browser first). */
+function startAtMyLocation() {
+  if (!S.settings.startAtMe || !navigator.geolocation) return;
+  navigator.geolocation.getCurrentPosition((pos) => {
+    const { latitude: lat, longitude: lon } = pos.coords;
+    showMyLocation(lat, lon);
+    // Don't yank the map away if a shared link or spot link already moved it.
+    if (!S.selectedId) map.setView([lat, lon], 13);
+  }, () => {}, { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 });
+}
+
 function nearMe() {
   if (!navigator.geolocation) {
     toast('This browser can’t share your location.', 'err');
@@ -7503,10 +7524,7 @@ function nearMe() {
   navigator.geolocation.getCurrentPosition((pos) => {
     $('nearMeBtn').disabled = false;
     const { latitude: lat, longitude: lon } = pos.coords;
-    if (myLocationMarker) map.removeLayer(myLocationMarker);
-    myLocationMarker = L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#4fc3f7', fillOpacity: 1 })
-      .bindTooltip('You are here')
-      .addTo(map);
+    showMyLocation(lat, lon);
     map.setView([lat, lon], 14);
     $('sort').value = 'dist';
     switchTab('spots');
@@ -7619,6 +7637,12 @@ function wireExtras() {
 
   // Near me + sidebar resize
   $('nearMeBtn').addEventListener('click', nearMe);
+  $('lyStartAtMe').checked = !!S.settings.startAtMe;
+  $('lyStartAtMe').addEventListener('change', () => {
+    S.settings.startAtMe = $('lyStartAtMe').checked;
+    saveSettings();
+    if (S.settings.startAtMe) startAtMyLocation();
+  });
   initSidebarResize();
   window.addEventListener('hashchange', readShareFromHash);
 }
@@ -8334,6 +8358,7 @@ async function boot() {
   renderHistory();
   openFromHash();
   readShareFromHash();
+  startAtMyLocation();
 
   if (!LS.get(KEYS.onboarded, false)) showOnboarding();
   else if (!hadScan) setStatus('Ready. Pick an area and scan, or load your last scan.');
