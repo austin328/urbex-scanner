@@ -308,6 +308,7 @@ header {
 }
 
 #side {
+  position: relative;
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -1818,6 +1819,27 @@ a.offline {
   pointer-events: none;
 }
 
+.side-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 5;
+}
+
+.side-handle:hover,
+.side-handle:focus-visible {
+  background: rgba(255, 122, 26, .35);
+}
+
+@media (max-width: 900px) {
+  .side-handle {
+    display: none;
+  }
+}
+
 @media print {
   header,
   #side,
@@ -1884,6 +1906,7 @@ a.offline {
        Sidebar
        ========================================================= -->
   <aside id="side">
+    <div class="side-handle" id="sideHandle" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"></div>
     <nav id="tabs" role="tablist">
       <button data-tab="spots" class="on" role="tab">Spots</button>
       <button data-tab="top" role="tab">Top 25</button>
@@ -2170,6 +2193,7 @@ a.offline {
       <button id="tgCompare" title="Then vs now (X)"><span class="led"></span>Then vs now</button>
       <button id="tgCivic" title="City records (R)"><span class="led"></span>City records</button>
       <button id="tgDraw" title="Draw a scan box (D)"><span class="led"></span>Draw scan box</button>
+      <button id="nearMeBtn" title="Show spots near you (asks for your location, never saved)"><span class="led"></span>Near me</button>
       <button id="tgLocate" title="Center on Austin"><span class="led"></span>Recenter</button>
     </div>
     <div class="legend" id="legend">
@@ -2366,7 +2390,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.4.0';
+const APP_VERSION = '3.5.0';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -2734,6 +2758,15 @@ function satTileUrl(lat, lon) {
   const dLat = 0.0009;
   const bbox = [lon - dLon, lat - dLat, lon + dLon, lat + dLat].map((n) => n.toFixed(6)).join(',');
   return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=${bbox}&bboxSR=4326&imageSR=3857&size=480,360&format=jpg&f=image`;
+}
+
+/* Tile x/y holding a point, for single-tile images (Wayback then-vs-now pair). */
+function tileXY(lat, lon, z) {
+  const n = 2 ** z;
+  const x = Math.floor(((lon + 180) / 360) * n);
+  const latR = lat * RAD;
+  const y = Math.floor(((1 - Math.log(Math.tan(latR) + 1 / Math.cos(latR)) / Math.PI) / 2) * n);
+  return { x, y, z };
 }
 
 function inBbox(lat, lon, bbox) {
@@ -5477,6 +5510,11 @@ function renderDrawer() {
     </section>
 
     <section class="drawer-section">
+      <h3>Then vs now <span class="tiny">satellite</span></h3>
+      <div id="dThenNow" class="tiny muted">Loading…</div>
+    </section>
+
+    <section class="drawer-section">
       <h3>My photos</h3>
       <div id="dMyPhotos" class="tiny muted">Loading…</div>
     </section>
@@ -5552,6 +5590,7 @@ function renderDrawer() {
     </section>`;
   loadStreetPhotos(s);
   renderMyPhotos(s.id);
+  renderMiniCompare(s);
 }
 
 /* ---------------------------------------------------------------------------
@@ -7429,6 +7468,95 @@ async function readShareFromHash() {
 }
 
 /* ---------------------------------------------------------------------------
+   Then vs now inside the spot panel: oldest and newest imagery side by side
+   --------------------------------------------------------------------------- */
+async function renderMiniCompare(s) {
+  const box = $('dThenNow');
+  if (!box) return;
+  const rels = await compare.loadReleases();
+  if (S.selectedId !== s.id || !$('dThenNow')) return;
+  if (!rels.length) {
+    box.innerHTML = '<span class="tiny muted">Older imagery is unavailable right now.</span>';
+    return;
+  }
+  const { x, y, z } = tileXY(s.lat, s.lon, 18);
+  const tile = (url) => url.replace('{z}', z).replace('{y}', y).replace('{x}', x);
+  const oldest = rels[0];
+  const newest = rels[rels.length - 1];
+  box.innerHTML = `<div class="photo-grid">
+    <a href="https://livingatlas.arcgis.com/wayback/#mapCenter=${s.lon.toFixed(6)}%2C${s.lat.toFixed(6)}%2C18" target="_blank" rel="noopener noreferrer"><img src="${esc(tile(oldest.url))}" alt="Satellite from ${esc(oldest.date)}" loading="lazy"><span>${esc(oldest.date)}</span></a>
+    <a href="https://livingatlas.arcgis.com/wayback/#mapCenter=${s.lon.toFixed(6)}%2C${s.lat.toFixed(6)}%2C18" target="_blank" rel="noopener noreferrer"><img src="${esc(tile(newest.url))}" alt="Satellite from ${esc(newest.date)}" loading="lazy"><span>${esc(newest.date)}</span></a>
+  </div><div class="tiny muted" style="margin-top:4px">The spot is somewhere in these squares (each about 150 m across). Tap to open every year in Esri Wayback.</div>`;
+}
+
+/* ---------------------------------------------------------------------------
+   Near me: uses your location for this visit only, never saved
+   --------------------------------------------------------------------------- */
+let myLocationMarker = null;
+
+function nearMe() {
+  if (!navigator.geolocation) {
+    toast('This browser can’t share your location.', 'err');
+    return;
+  }
+  $('nearMeBtn').disabled = true;
+  navigator.geolocation.getCurrentPosition((pos) => {
+    $('nearMeBtn').disabled = false;
+    const { latitude: lat, longitude: lon } = pos.coords;
+    if (myLocationMarker) map.removeLayer(myLocationMarker);
+    myLocationMarker = L.circleMarker([lat, lon], { radius: 8, color: '#fff', weight: 3, fillColor: '#4fc3f7', fillOpacity: 1 })
+      .bindTooltip('You are here')
+      .addTo(map);
+    map.setView([lat, lon], 14);
+    $('sort').value = 'dist';
+    switchTab('spots');
+    refreshAll();
+    toast('Showing spots nearest to you. Your location isn’t saved.', 'ok');
+  }, (err) => {
+    $('nearMeBtn').disabled = false;
+    toast(err.code === 1 ? 'Location permission was declined.' : 'Couldn’t get your location.', 'err');
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+}
+
+/* ---------------------------------------------------------------------------
+   Sidebar resize (desktop): drag its right edge, 300–560 px, remembered
+   --------------------------------------------------------------------------- */
+function initSidebarResize() {
+  const handle = $('sideHandle');
+  const ui = LS.get(KEYS.ui, {});
+  if (ui.sideW) document.documentElement.style.setProperty('--side-w', `${clamp(ui.sideW, 300, 560)}px`);
+  let dragging = false;
+  handle.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    handle.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const w = clamp(e.clientX, 300, 560);
+    document.documentElement.style.setProperty('--side-w', `${w}px`);
+    map.invalidateSize();
+  });
+  const end = (e) => {
+    if (!dragging) return;
+    dragging = false;
+    const w = clamp(e.clientX, 300, 560);
+    LS.set(KEYS.ui, { ...LS.get(KEYS.ui, {}), sideW: w });
+    map.invalidateSize();
+  };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const cur = parseInt(getComputedStyle(document.documentElement).getPropertyValue('--side-w'), 10) || 380;
+    const w = clamp(cur + (e.key === 'ArrowRight' ? 20 : -20), 300, 560);
+    document.documentElement.style.setProperty('--side-w', `${w}px`);
+    LS.set(KEYS.ui, { ...LS.get(KEYS.ui, {}), sideW: w });
+    map.invalidateSize();
+  });
+}
+
+/* ---------------------------------------------------------------------------
    Wiring for the extras
    --------------------------------------------------------------------------- */
 function wireExtras() {
@@ -7488,6 +7616,10 @@ function wireExtras() {
 
   // Share
   $('shareList').addEventListener('click', shareFiltered);
+
+  // Near me + sidebar resize
+  $('nearMeBtn').addEventListener('click', nearMe);
+  initSidebarResize();
   window.addEventListener('hashchange', readShareFromHash);
 }
 </script>
