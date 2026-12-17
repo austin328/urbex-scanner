@@ -33,6 +33,8 @@
   --disused: #4fc3f7;
   --brownfield: #9ccc65;
   --imported: #c792ea;
+  --landmark: #c9a66b;
+  --closed: #ff8a65;
   --radius: 10px;
   --header-h: 64px;
   --side-w: 380px;
@@ -1889,6 +1891,7 @@ a.offline {
         <label class="check"><input type="checkbox" id="lyOutline"> Building outlines</label>
         <label class="check"><input type="checkbox" id="lyLegend" checked> Legend</label>
         <label class="check"><input type="checkbox" id="lyRail"> Abandoned rail lines and roads</label>
+        <label class="check"><input type="checkbox" id="lyLandmarks"> Include old structures (historic buildings, silos, water towers) in scans</label>
       </div>
 
       <div class="section-title">Saved scans</div>
@@ -2126,7 +2129,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.0.0';
+const APP_VERSION = '3.1.0';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -2154,6 +2157,8 @@ const CATS = {
   abandoned:  { label: 'Abandoned',  hex: '#ffb020', css: 'var(--abandoned)' },
   disused:    { label: 'Disused',    hex: '#4fc3f7', css: 'var(--disused)' },
   brownfield: { label: 'Brownfield', hex: '#9ccc65', css: 'var(--brownfield)' },
+  closed:     { label: 'Recently closed', hex: '#ff8a65', css: 'var(--closed)' },
+  landmark:   { label: 'Old structures', hex: '#c9a66b', css: 'var(--landmark)' },
   imported:   { label: 'Imported',   hex: '#c792ea', css: 'var(--imported)' }
 };
 
@@ -2175,10 +2180,13 @@ const VISIT_OUTCOMES = {
 
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.kumi.systems/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter'
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter'
 ];
+
+/* Big scans are split into tiles no larger than this (degrees), one at a time. */
+const TILE_DEG = 0.3;
 
 const SOCRATA_BASE = 'https://data.austintexas.gov/resource/';
 
@@ -2236,6 +2244,7 @@ const DEFAULT_SETTINGS = {
   preset: 'balanced',
   homeDist: 0,
   showRail: false,
+  landmarks: true,
   hideGhosts: false,
   base: 'sat',
   cluster: true,
@@ -2723,7 +2732,7 @@ function todayLocal() {
 }
 
 /* Privacy: field names that must never be copied from outside data. */
-const PRIVATE_FIELD = /owner|applicant|contractor|contact|name|phone|email|tenant|agent/i;
+const PRIVATE_FIELD = /owner|applicant|contractor|contact|name|phone|email|tenant|agent|inspector|officer|staff|employee|assigned|complainant|reporter/i;
 
 /* Privacy: remove phone numbers and email addresses from free text. */
 function scrubText(s) {
@@ -2801,24 +2810,57 @@ async function fetchWithProgress(url, opts = {}, onProgress = () => {}) {
 /* ---------------------------------------------------------------------------
    Overpass query
    --------------------------------------------------------------------------- */
+/* Lifecycle keys searched one by one. Exact keys use Overpass's index and are far
+   faster than a regular expression over every key, which overloaded the servers. */
+const LIFECYCLE_KEYS = [
+  'abandoned', 'disused', 'ruins',
+  'abandoned:building', 'abandoned:amenity', 'abandoned:man_made', 'abandoned:industrial',
+  'abandoned:shop', 'abandoned:railway', 'abandoned:office', 'abandoned:leisure', 'abandoned:tourism',
+  'abandoned:power', 'abandoned:military', 'abandoned:landuse',
+  'disused:building', 'disused:amenity', 'disused:man_made', 'disused:industrial', 'disused:shop',
+  'disused:railway', 'disused:office', 'disused:leisure', 'disused:tourism', 'disused:power',
+  'was:building', 'was:amenity', 'was:shop', 'was:industrial'
+];
+
+const LANDMARK_HISTORIC = '^(building|mine|mine_shaft|industrial|railway_station|tower|mill|watermill|windmill|water_tower|kiln|bridge|farm|manor|church|school|hospital|factory|tunnel|aircraft|ship|tank|bunker)$';
+const LANDMARK_MAN_MADE = '^(silo|water_tower|chimney|kiln|mineshaft|adit|bunker_silo)$';
+
 function buildOverpassQuery(bbox) {
   const bb = bbox.map((n) => +n.toFixed(5)).join(',');
-  return `[out:json][timeout:150][maxsize:536870912];
+  const lines = [
+    ...LIFECYCLE_KEYS.map((k) => `  nwr["${k}"](${bb});`),
+    `  nwr["building"~"^(ruins|abandoned|collapsed|damaged|derelict)$"](${bb});`,
+    `  nwr["historic"="ruins"](${bb});`,
+    `  nwr["landuse"="brownfield"](${bb});`,
+    `  nwr["building:condition"~"^(poor|ruinous|collapsed|derelict)$"](${bb});`,
+    `  nwr["vacant"="yes"](${bb});`,
+    `  nwr["shop"="vacant"](${bb});`,
+    `  nwr["amenity"="vacant"](${bb});`
+  ];
+  // Businesses and venues that closed for good (closing date or "closed" hours).
+  for (const k of ['shop', 'amenity', 'craft', 'office', 'leisure', 'tourism']) {
+    lines.push(`  nwr["${k}"]["end_date"](${bb});`);
+    lines.push(`  nwr["${k}"]["opening_hours"~"^(closed|off)$"](${bb});`);
+  }
+  if (S.settings.landmarks) {
+    lines.push(
+      `  nwr["historic"~"${LANDMARK_HISTORIC}"](${bb});`,
+      `  nwr["man_made"~"${LANDMARK_MAN_MADE}"](${bb});`,
+      `  nwr["building"~"^(silo|grain_silo)$"](${bb});`
+    );
+  }
+  return `[out:json][timeout:90];
 (
-  nwr[~"^(abandoned|disused)(:.*)?$"~"."](${bb});
-  nwr["building"~"^(ruins|abandoned|collapsed|damaged|derelict)$"](${bb});
-  nwr["ruins"="yes"](${bb});
-  nwr["historic"="ruins"](${bb});
-  nwr["landuse"="brownfield"](${bb});
-  nwr["building:condition"~"^(poor|ruinous|collapsed|derelict)$"](${bb});
-  nwr["condition"~"^(deficient|ruinous|collapsed)$"]["building"](${bb});
-  nwr["railway"="abandoned"]["building"](${bb});
-  nwr["was:building"](${bb});
-  nwr["vacant"="yes"](${bb});
-  nwr["shop"="vacant"](${bb});
-  nwr["amenity"="vacant"](${bb});
+${lines.join('\n')}
 );
 out tags geom;`;
+}
+
+/* Overpass sometimes answers 200 with an XML/HTML error page instead of JSON. */
+function overpassErrorText(text) {
+  const plain = String(text).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const m = plain.match(/Error:?\s*(.{0,160})/i);
+  return (m ? m[1] : plain.slice(0, 160)).trim();
 }
 
 function endpointsToTry() {
@@ -2874,10 +2916,40 @@ function classify(t, osmType = 'way') {
   }
   if (t.shop === 'vacant' || t.amenity === 'vacant' || tagOn(t.vacant)) return 'disused';
   if (keys.some((k) => /^was:/.test(k) && tagOn(t[k]))) return 'disused';
+  if (isClosedForGood(t)) return 'closed';
   if (t.landuse === 'brownfield') {
     return 'brownfield';
   }
+  if (isLandmark(t)) return 'landmark';
   return null;
+}
+
+/* A business or venue that closed for good: "closed"/"off" hours, or a closing date
+   in the past (within the last 15 years, so very old history doesn't flood the map). */
+const BUSINESS_KEYS = ['shop', 'amenity', 'craft', 'office', 'leisure', 'tourism'];
+function isClosedForGood(t) {
+  if (!BUSINESS_KEYS.some((k) => t[k])) return false;
+  if (/^(closed|off)$/i.test(t.opening_hours || '')) return true;
+  const m = String(t.end_date || '').match(/^(\d{4})/);
+  if (m) {
+    const y = Number(m[1]);
+    const now = new Date().getFullYear();
+    return y <= now && y >= now - 15;
+  }
+  return false;
+}
+
+function closedYear(t) {
+  const m = String((t && t.end_date) || '').match(/^(\d{4})/);
+  return m ? Number(m[1]) : null;
+}
+
+/* Old structures urbex people look for, even when nobody tagged them abandoned. */
+function isLandmark(t) {
+  if (t.historic && new RegExp(LANDMARK_HISTORIC).test(t.historic)) return true;
+  if (t.man_made && new RegExp(LANDMARK_MAN_MADE).test(t.man_made)) return true;
+  if (/^(silo|grain_silo)$/.test(t.building || '')) return true;
+  return false;
 }
 
 /* Lines worth drawing when the rail/roads setting is on. */
@@ -2900,7 +2972,14 @@ function describe(t) {
     t.tourism, t.leisure, t.historic !== 'ruins' ? t.historic : null,
     t.railway, t.power, t.military
   ].filter(Boolean);
-  if (candidates.length) return String(candidates[0]).replace(/_/g, ' ');
+  if (candidates.length) {
+    const what = String(candidates[0]).replace(/_/g, ' ');
+    if (isClosedForGood(t)) {
+      const y = closedYear(t);
+      return `closed ${what}${y ? ` (${y})` : ''}`;
+    }
+    return what;
+  }
   if (t.building && !/^(yes|ruins|abandoned|collapsed|damaged|derelict)$/.test(t.building)) {
     return `${t.building.replace(/_/g, ' ')} building`;
   }
@@ -3065,26 +3144,27 @@ function currentScanBbox() {
   return { area, label: AREAS[area].label, bbox: AREAS[area].bbox };
 }
 
-/* Fetch and parse one bbox from Overpass, trying each endpoint in turn. */
+/* Endpoints that are clearly down are skipped for the rest of the scan. */
+let deadEndpoints = new Set();
+
+/* Fetch one bbox from Overpass, trying each working endpoint in turn. */
 async function overpassFetch(bbox, label, part) {
   const body = `data=${encodeURIComponent(buildOverpassQuery(bbox))}`;
-  const tries = endpointsToTry();
+  const tries = endpointsToTry().filter((u) => !deadEndpoints.has(u));
   const started = performance.now();
+  const partText = part ? ` · area ${part}` : '';
   let lastErr = null;
   let all429 = true;
   for (let i = 0; i < tries.length; i++) {
     const host = new URL(tries[i]).host;
-    const partText = part ? ` · part ${part}` : '';
-    setStatus(i === 0
-      ? `Scanning ${label} via ${host} (${i + 1}/${tries.length})${partText}…`
-      : `${new URL(tries[i - 1]).host} failed, trying ${host}…`);
+    setStatus(`Scanning ${label} via ${host}${partText}…`);
     try {
       let bytes = 0;
       const text = await fetchWithProgress(tries[i], {
         method: 'POST',
         body,
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        timeoutMs: 150000,
+        timeoutMs: 100000,
         signal: S.abort && S.abort.signal
       }, (got) => {
         bytes = got;
@@ -3092,18 +3172,30 @@ async function overpassFetch(bbox, label, part) {
         setStatus(`Downloading from ${host}: ${fmtBytes(got)} · ${secs} s${partText}`);
       });
       bytes = bytes || text.length;
-      const json = JSON.parse(text);
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        const why = overpassErrorText(text);
+        const err = new Error(why);
+        if (/No such file|osm3s_osm_base|dispatcher/i.test(why)) {
+          deadEndpoints.add(tries[i]);
+          err.dead = true;
+        }
+        if (/timed out|out of memory|too busy/i.test(why)) err.tooBig = true;
+        throw err;
+      }
       if (json.remark && /runtime error|timed out|out of memory/i.test(json.remark)) {
         const err = new Error(json.remark);
-        err.oom = /out of memory|timed out/i.test(json.remark);
+        err.tooBig = true;
         throw err;
       }
       return { json, host, bytes, ms: performance.now() - started };
     } catch (e) {
       if (S.abort && S.abort.signal.aborted) throw Object.assign(new Error('cancelled'), { cancelled: true });
-      console.warn('Overpass failed', tries[i], e);
+      console.warn('Overpass failed', tries[i], e.message);
       if (e.status !== 429) all429 = false;
-      if (e.oom) throw e;
+      if (e.status === 504) e.tooBig = true;
       lastErr = e;
     }
   }
@@ -3117,20 +3209,56 @@ function splitBbox([s, w, n, e]) {
   return [[s, w, mLat, mLon], [s, mLon, mLat, e], [mLat, w, n, mLon], [mLat, mLon, n, e]];
 }
 
-/* Scan in four parts, one at a time (never in parallel, to be polite to Overpass). */
-async function scanQuadrants(target) {
+/* Cut a bbox into tiles no bigger than TILE_DEG on a side. */
+function tileBbox([s, w, n, e]) {
+  const rows = Math.max(1, Math.ceil((n - s) / TILE_DEG));
+  const cols = Math.max(1, Math.ceil((e - w) / TILE_DEG));
+  const dLat = (n - s) / rows;
+  const dLon = (e - w) / cols;
+  const tiles = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      tiles.push([s + r * dLat, w + c * dLon, s + (r + 1) * dLat, w + (c + 1) * dLon]);
+    }
+  }
+  return tiles;
+}
+
+/* Scan tile by tile (never in parallel, to be polite to the free servers).
+   A tile that times out is split into four smaller ones and tried again.
+   Spots show on the map as each tile finishes. */
+async function scanTiles(target, onPartial) {
   const merged = new Map();
+  const queue = tileBbox(target.bbox).map((b) => ({ b, depth: 0 }));
+  const total = { done: 0, count: queue.length, failed: 0 };
   let host = '';
   let bytes = 0;
-  const parts = splitBbox(target.bbox);
-  for (let i = 0; i < parts.length; i++) {
-    setStatus(`Big area — scanning in 4 parts (${i + 1}/4)…`);
-    const r = await overpassFetch(parts[i], target.label, `${i + 1}/4`);
-    for (const el of r.json.elements || []) merged.set(`${el.type}/${el.id}`, el);
-    host = r.host;
-    bytes += r.bytes;
+  let lastErr = null;
+  while (queue.length) {
+    const { b, depth } = queue.shift();
+    const part = total.count > 1 ? `${total.done + 1} of ${total.count}` : '';
+    try {
+      const r = await overpassFetch(b, target.label, part);
+      for (const el of r.json.elements || []) merged.set(`${el.type}/${el.id}`, el);
+      host = r.host;
+      bytes += r.bytes;
+      total.done++;
+      setProgress((total.done / total.count) * 100);
+      onPartial({ elements: [...merged.values()] }, total);
+    } catch (e) {
+      if (e.cancelled || e.rateLimited) throw e;
+      lastErr = e;
+      if (e.tooBig && depth < 2) {
+        queue.unshift(...splitBbox(b).map((x) => ({ b: x, depth: depth + 1 })));
+        total.count += 3;
+      } else {
+        total.done++;
+        total.failed++;
+      }
+    }
   }
-  return { json: { elements: [...merged.values()] }, host, bytes };
+  if (!merged.size && total.failed) throw lastErr;
+  return { json: { elements: [...merged.values()] }, host, bytes, failed: total.failed, tiles: total.count };
 }
 
 async function runScan() {
@@ -3153,14 +3281,24 @@ async function runScan() {
   setProgress(0, true);
   const t0 = performance.now();
 
+  deadEndpoints = new Set();
   try {
-    let result;
-    try {
-      result = await overpassFetch(target.bbox, target.label);
-    } catch (e) {
-      if (!e.oom) throw e;
-      result = await scanQuadrants(target);
-    }
+    let shownOnce = false;
+    const result = await scanTiles(target, (json, total) => {
+      // Show spots as they come in, without saving yet.
+      const partial = parseOverpass(json);
+      const imported = S.spots.filter((s) => s.source === 'import');
+      S.spots = [...partial, ...imported];
+      S.byId = new Map(S.spots.map((s) => [s.id, s]));
+      linkCivic();
+      scoreAll();
+      refreshAll();
+      if (!shownOnce && partial.length) {
+        shownOnce = true;
+        map.fitBounds(L.latLngBounds(target.bbox.slice(0, 2), target.bbox.slice(2)));
+      }
+      if (total.count > 1) setStatus(`Found ${partial.length.toLocaleString()} spots so far · area ${total.done} of ${total.count}…`);
+    });
     setStatus('Parsing map data…');
     const tParse = performance.now();
     const spots = parseOverpass(result.json);
@@ -3186,6 +3324,11 @@ async function runScan() {
     } else {
       toast(`Found ${spots.length.toLocaleString()} spots`, 'ok');
     }
+    if (result.failed) {
+      const msg = `${result.failed} of ${result.tiles} map areas couldn't load (the free map servers are busy). Scan again later to fill the gaps.`;
+      setStatus(`Live: ${spots.length.toLocaleString()} spots · ${msg}`);
+      toast(msg, 'err');
+    }
     logTimings({ 'overpass total': meta.durationMs, 'parse + build spots': parseMs });
   } catch (e) {
     setProgress(0);
@@ -3194,7 +3337,7 @@ async function runScan() {
     } else if (e.rateLimited) {
       startRateLimitCountdown(60);
     } else {
-      const msg = `All Overpass servers failed (${e.message}). Try a smaller area or wait a minute.`;
+      const msg = `The free map servers are busy or down right now (${String(e.message).slice(0, 80)}). Your saved data is still here — try again in a few minutes.`;
       setStatus(msg);
       toast(msg, 'err');
     }
@@ -3781,7 +3924,7 @@ function matchRadius(s, base = S.settings.radius) {
 /* ---------------------------------------------------------------------------
    Urbex score
    --------------------------------------------------------------------------- */
-const TYPE_FACTOR = { ruins: 1, abandoned: 0.92, disused: 0.6, brownfield: 0.4, imported: 0.6 };
+const TYPE_FACTOR = { ruins: 1, abandoned: 0.92, disused: 0.6, brownfield: 0.4, landmark: 0.3, closed: 0.55, imported: 0.6 };
 const VACANCY_WORDS = /vacant|abandon|unsecur|open and accessible|boarded|dangerous|substandard|dilapidat|squat|structure|trespass/i;
 const CLOSED_WORDS = /closed|resolved|complete|final|void|cancel/i;
 
@@ -3804,6 +3947,7 @@ function abandonedYears(s) {
 
 /* Tags that say the place is in use right now. */
 function looksOccupied(t) {
+  if (isClosedForGood(t)) return false;
   if (t.opening_hours || t.website || t.phone || t['contact:website'] || t['contact:phone']) return true;
   if ((t.shop && t.shop !== 'vacant') || (t.amenity && t.amenity !== 'vacant')) return true;
   return false;
@@ -3932,6 +4076,11 @@ function spotSignals(s) {
   if (t.access && /private|no/.test(t.access)) out.push({ level: 'warn', text: `OSM marks access as ${t.access}.` });
   if (t.barrier || t.fence_type) out.push({ level: 'warn', text: 'Mapped with a fence or barrier.' });
   if (s.cat === 'brownfield') out.push({ level: 'warn', text: 'Brownfield land can have soil or chemical contamination.' });
+  if (s.cat === 'closed') {
+    const y = closedYear(t);
+    out.push({ level: 'warn', text: `Closed business${y ? ` (closed around ${y})` : ''}. Closed doesn't mean abandoned: the building may have a new tenant, be for lease, or be watched by the owner.` });
+  }
+  if (s.cat === 'landmark') out.push({ level: 'warn', text: 'Old structure: OSM does not say it is abandoned. Many of these are still in use or are protected historic sites.' });
   if (s.flags.occupied) out.push({ level: 'warn', text: 'Tags suggest the place is in use (opening hours / website).' });
   if (s.ghost) out.push({ level: 'warn', text: 'No longer tagged as abandoned in OSM. It may be demolished or re-tagged.' });
   if (S.civic.loadedAt && !s.civic.codes.length && !s.civic.permits.length && !s.civic.demos.length) {
@@ -6553,6 +6702,7 @@ function syncOverlayControls() {
   $('lyOutline').checked = !!S.settings.outline;
   $('lyLegend').checked = !!S.settings.legend;
   $('lyRail').checked = !!S.settings.showRail;
+  $('lyLandmarks').checked = !!S.settings.landmarks;
   setToggle('tgCluster', S.settings.cluster);
   setToggle('tgHeat', S.settings.heat);
   setToggle('tgOutline', S.settings.outline);
@@ -6894,6 +7044,11 @@ function wire() {
     saveSettings();
     drawRailLines();
     if (S.settings.showRail && !PARSE_STATS.lines.length) toast('Rail lines come from the next scan.');
+  });
+  $('lyLandmarks').addEventListener('change', () => {
+    S.settings.landmarks = $('lyLandmarks').checked;
+    saveSettings();
+    toast('This applies from your next scan.');
   });
   $('historyList').addEventListener('click', async (e) => {
     const b = e.target.closest('button');
