@@ -1806,6 +1806,18 @@ a.offline {
   min-height: 48px;
 }
 
+.tl-date {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 815;
+  font: 700 34px/1 var(--font-head);
+  color: #fff;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, .9);
+  pointer-events: none;
+}
+
 @media print {
   header,
   #side,
@@ -1944,6 +1956,7 @@ a.offline {
         <button id="exportKml" class="small">Export KML</button>
         <button id="exportGpx" class="small">Export GPX</button>
         <button id="copyList" class="small">Copy list</button>
+        <button id="shareList" class="small primary">Share link</button>
       </div>
       <p class="tiny muted">OSM data is crowd-sourced. Many spots are already gone, renovated or active private property. Check satellite and Street View first, and only go in with permission — Texas trespass laws apply.</p>
     </section>
@@ -2040,6 +2053,14 @@ a.offline {
 
       <div class="section-title">Saved scans</div>
       <ul class="list" id="historyList"></ul>
+
+      <div class="section-title">Compare two saved scans</div>
+      <div class="card stack">
+        <select id="cmpScanA" aria-label="First scan"></select>
+        <select id="cmpScanB" aria-label="Second scan"></select>
+        <button id="cmpScanGo" class="small">Compare</button>
+        <div id="cmpScanOut" class="stack"></div>
+      </div>
     </section>
 
     <!-- Settings tab -->
@@ -2161,12 +2182,19 @@ a.offline {
       <div class="labels"><span id="cmpLeftLabel">Older imagery</span><span>Current satellite</span></div>
       <input type="range" id="cmpRange" min="0" max="100" value="50" aria-label="Comparison divider">
       <div class="row">
+        <button class="small primary" id="tlPlay">Play</button>
+        <select id="tlSpeed" aria-label="Timelapse speed" style="min-height:32px;padding:4px">
+          <option value="500">Fast</option>
+          <option value="1000" selected>Normal</option>
+          <option value="2000">Slow</option>
+        </select>
         <button class="small" id="cmpPrev" aria-label="Older release">‹ Older</button>
         <select id="cmpRelease" class="grow" aria-label="Older imagery date"><option>Loading imagery dates…</option></select>
         <button class="small" id="cmpNext" aria-label="Newer release">Newer ›</button>
       </div>
     </div>
     <div class="compare-line hidden" id="compareLine"></div>
+    <div class="tl-date hidden" id="tlDate"></div>
     <div class="start-pick-hint hidden" id="pickHint">Tap the map to set your trip start</div>
     <button class="primary fab" id="addSpotBtn" title="Add your own spot (or right-click / long-press the map)">+ Add spot</button>
     <div class="offline-banner hidden" id="offlineBanner">Map tiles need internet. Your spots still work.</div>
@@ -2300,6 +2328,23 @@ a.offline {
   </div>
 </div>
 
+<!-- Photo viewer -->
+<div class="modal" id="photoModal" role="dialog" aria-modal="true" aria-label="Photo viewer">
+  <div class="modal-card stack" style="width:min(900px,100%)">
+    <img id="pvImg" alt="Your photo" style="width:100%;max-height:65vh;object-fit:contain;border-radius:10px;background:#000">
+    <div class="row">
+      <button id="pvPrev" aria-label="Previous photo">‹</button>
+      <span id="pvInfo" class="tiny muted grow"></span>
+      <button id="pvNext" aria-label="Next photo">›</button>
+    </div>
+    <input type="text" id="pvCaption" maxlength="300" placeholder="Caption (saved when you leave the box)" aria-label="Caption">
+    <div class="row" style="justify-content:space-between">
+      <button id="pvDelete" class="small danger">Delete photo</button>
+      <button id="pvClose" class="primary">Close</button>
+    </div>
+  </div>
+</div>
+
 <!-- Basic table shown only if the map libraries fail to load -->
 <div class="modal" id="noLibModal" role="alert">
   <div class="modal-card">
@@ -2321,7 +2366,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.3.0';
+const APP_VERSION = '3.4.0';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -4680,6 +4725,7 @@ const compare = {
   },
 
   stop() {
+    if (typeof timelapse !== 'undefined') timelapse.stop();
     this.on = false;
     $('compareBar').classList.add('hidden');
     $('compareLine').classList.add('hidden');
@@ -5128,6 +5174,8 @@ function rowBadges(s) {
   if (s.flags.openCodeCase) out.push('<span class="tag permit" title="The city has an open case here. Inspectors may visit.">CODE CASE</span>');
   if (n.rating) out.push(`<span class="tag" title="Your rating">${'★'.repeat(n.rating)}</span>`);
   if (s.tags && s.tags.added_by === 'me') out.push('<span class="tag mine">MY SPOT</span>');
+  const pc = S.photoCounts && S.photoCounts[s.id];
+  if (pc) out.push(`<span class="tag" title="Your photos"><svg width="11" height="9" viewBox="0 0 11 9" aria-hidden="true" style="vertical-align:-1px"><rect x=".5" y="1.5" width="10" height="7" rx="1.5" fill="none" stroke="currentColor"/><circle cx="5.5" cy="5" r="2" fill="none" stroke="currentColor"/></svg> ${pc}</span>`);
   return out.join(' ');
 }
 
@@ -5429,6 +5477,11 @@ function renderDrawer() {
     </section>
 
     <section class="drawer-section">
+      <h3>My photos</h3>
+      <div id="dMyPhotos" class="tiny muted">Loading…</div>
+    </section>
+
+    <section class="drawer-section">
       <h3>Street photos <span class="tiny">newest first</span></h3>
       <div id="dPhotos" class="tiny muted">Loading…</div>
     </section>
@@ -5498,6 +5551,7 @@ function renderDrawer() {
       ${s.tags && s.tags.added_by === 'me' ? '<button class="small danger" data-act="deleteMine">Delete this spot</button>' : ''}
     </section>`;
   loadStreetPhotos(s);
+  renderMyPhotos(s.id);
 }
 
 /* ---------------------------------------------------------------------------
@@ -7003,6 +7057,443 @@ async function deleteMySpot(id) {
 <script>
 'use strict';
 /* =========================================================================
+   Extras: your photos per spot, satellite timelapse, shift-drag to add a box
+   of spots to the trip, compare two saved scans, crew share links
+   ========================================================================= */
+
+/* ---------------------------------------------------------------------------
+   Photos (Section 23). Stored in IndexedDB, re-encoded through a canvas,
+   which also strips EXIF (location, camera) from the stored copy.
+   --------------------------------------------------------------------------- */
+S.photoCounts = {};
+
+function loadImageFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => resolve({ img, url });
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Not an image this browser can read'));
+    };
+    img.src = url;
+  });
+}
+
+function canvasJpeg(img, maxSide, quality) {
+  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * scale));
+  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  c.getContext('2d').drawImage(img, 0, 0, w, h);
+  return new Promise((resolve) => c.toBlob((b) => resolve({ blob: b, w, h }), 'image/jpeg', quality));
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+async function addPhotos(spotId, files) {
+  const list = [...files].filter((f) => /^image\//.test(f.type));
+  if (!list.length) return;
+  let added = 0;
+  for (const file of list) {
+    if (file.size > 50 * 1024 * 1024) {
+      toast(`${file.name} is over 50 MB, skipped.`, 'err');
+      continue;
+    }
+    try {
+      const { img, url } = await loadImageFromFile(file);
+      const display = await canvasJpeg(img, 2048, 0.85);
+      const thumb = await canvasJpeg(img, 320, 0.75);
+      URL.revokeObjectURL(url);
+      await DB.put('photos', {
+        id: `${spotId}#${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        spotId,
+        blob: display.blob,
+        thumb: await blobToDataUrl(thumb.blob),
+        w: display.w,
+        h: display.h,
+        added: Date.now(),
+        taken: file.lastModified || null,
+        caption: ''
+      });
+      added++;
+    } catch (e) {
+      console.warn(e);
+      toast(e && e.name === 'QuotaExceededError' ? 'Storage full — delete old scans or photos to make room.' : `Couldn't add ${file.name}.`, 'err');
+    }
+  }
+  if (added) {
+    toast(added > 1 ? `${added} photos added` : 'Photo added', 'ok');
+    await refreshPhotoCounts();
+    if (S.selectedId === spotId) renderMyPhotos(spotId);
+    renderList();
+  }
+}
+
+async function photosFor(spotId) {
+  try {
+    return (await DB.all('photos')).filter((p) => p.spotId === spotId).sort((a, b) => b.added - a.added);
+  } catch {
+    return [];
+  }
+}
+
+async function refreshPhotoCounts() {
+  const counts = {};
+  try {
+    for (const p of await DB.all('photos')) counts[p.spotId] = (counts[p.spotId] || 0) + 1;
+  } catch {}
+  S.photoCounts = counts;
+}
+
+async function renderMyPhotos(spotId) {
+  const box = $('dMyPhotos');
+  if (!box) return;
+  const list = await photosFor(spotId);
+  if (S.selectedId !== spotId || !$('dMyPhotos')) return;
+  box.innerHTML = `${list.length
+    ? `<div class="photo-grid">${list.map((p, i) => `<a href="#" data-photo="${i}"><img src="${esc(p.thumb)}" alt="${esc(p.caption || 'Your photo')}"><span>${esc(fmtDate(p.taken || p.added))}</span></a>`).join('')}</div>`
+    : '<span class="tiny muted">Add photos from your visit. They stay on this device.</span>'}
+    <div class="row" style="margin-top:8px">
+      <label for="dPhotoInput" class="file-btn">Add photos…</label>
+      <input type="file" id="dPhotoInput" accept="image/*" multiple class="hidden">
+      <span class="tiny muted">or drop them on this panel</span>
+    </div>`;
+  box._photos = list;
+}
+
+/* Full-screen viewer with ← → keys, caption and delete. */
+const viewer = { list: [], i: 0, url: null };
+
+function openViewer(list, i) {
+  viewer.list = list;
+  viewer.i = i;
+  showViewerPhoto();
+  openModal('photoModal');
+}
+
+function showViewerPhoto() {
+  const p = viewer.list[viewer.i];
+  if (!p) return;
+  if (viewer.url) URL.revokeObjectURL(viewer.url);
+  viewer.url = URL.createObjectURL(p.blob);
+  $('pvImg').src = viewer.url;
+  $('pvCaption').value = p.caption || '';
+  $('pvInfo').textContent = `${viewer.i + 1} of ${viewer.list.length} · ${fmtDate(p.taken || p.added)}`;
+}
+
+function stepViewer(dir) {
+  if (!viewer.list.length) return;
+  viewer.i = (viewer.i + dir + viewer.list.length) % viewer.list.length;
+  showViewerPhoto();
+}
+
+async function saveCaption() {
+  const p = viewer.list[viewer.i];
+  if (!p) return;
+  p.caption = $('pvCaption').value.trim().slice(0, 300);
+  await DB.put('photos', p);
+}
+
+async function deleteViewerPhoto() {
+  const p = viewer.list[viewer.i];
+  if (!p) return;
+  const ok = await askUser('Delete this photo?', 'It can\u2019t be undone.', [
+    { label: 'Cancel', value: false },
+    { label: 'Delete', value: true, kind: 'danger' }
+  ]);
+  if (!ok) return;
+  await DB.del('photos', p.id);
+  viewer.list.splice(viewer.i, 1);
+  await refreshPhotoCounts();
+  renderList();
+  if (S.selectedId) renderMyPhotos(S.selectedId);
+  if (!viewer.list.length) {
+    closeModal('photoModal');
+    return;
+  }
+  viewer.i = Math.min(viewer.i, viewer.list.length - 1);
+  showViewerPhoto();
+}
+
+/* ---------------------------------------------------------------------------
+   Satellite timelapse (Section 17.2)
+   --------------------------------------------------------------------------- */
+const timelapse = {
+  timer: null,
+
+  async play() {
+    if (!compare.on) await compare.start();
+    if (!S.waybackReleases.length) {
+      toast('Older imagery is unavailable right now.', 'err');
+      return;
+    }
+    this.stop();
+    $('cmpRange').value = 100;
+    compare.clip();
+    $('tlDate').classList.remove('hidden');
+    $('tlPlay').textContent = 'Pause';
+    const sel = $('cmpRelease');
+    const tick = () => {
+      const next = sel.selectedIndex + 1 < sel.options.length ? sel.selectedIndex + 1 : 0;
+      sel.selectedIndex = next;
+      compare.setRelease(sel.value);
+      $('cmpRange').value = 100;
+      compare.clip();
+      $('tlDate').textContent = sel.options[next].textContent;
+    };
+    $('tlDate').textContent = sel.options[sel.selectedIndex].textContent;
+    this.timer = setInterval(tick, Number($('tlSpeed').value) || 1000);
+  },
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    if ($('tlPlay')) $('tlPlay').textContent = 'Play';
+    if ($('tlDate')) $('tlDate').classList.add('hidden');
+  },
+
+  toggle() {
+    if (this.timer) this.stop();
+    else this.play();
+  }
+};
+
+/* ---------------------------------------------------------------------------
+   Shift-drag on the map: add every spot inside the box to the trip
+   --------------------------------------------------------------------------- */
+function initBoxSelect() {
+  map.boxZoom.disable();
+  const c = map.getContainer();
+  let start = null;
+  let rect = null;
+  c.addEventListener('pointerdown', (e) => {
+    if (!e.shiftKey || drawBox.active || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    map.dragging.disable();
+    start = map.mouseEventToLatLng(e);
+    rect = L.rectangle([start, start], { color: '#3ddc97', weight: 2, dashArray: '5 4', fillOpacity: 0.08 }).addTo(map);
+  }, true);
+  c.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    rect.setBounds(L.latLngBounds(start, map.mouseEventToLatLng(e)));
+  });
+  window.addEventListener('pointerup', () => {
+    if (!start) return;
+    const b = rect.getBounds();
+    map.removeLayer(rect);
+    map.dragging.enable();
+    start = null;
+    rect = null;
+    const ids = S.filtered.filter((s) => b.contains([s.lat, s.lon]) && !s.ghost).sort((a, z) => z.score - a.score).map((s) => s.id);
+    if (!ids.length) {
+      toast('No spots in that box.');
+      return;
+    }
+    addManyToTrip(ids);
+  });
+}
+
+/* ---------------------------------------------------------------------------
+   Compare two saved scans (Section 25)
+   --------------------------------------------------------------------------- */
+async function renderScanCompareControls() {
+  let all = [];
+  try {
+    all = (await DB.all('scans')).sort((a, b) => b.meta.at - a.meta.at);
+  } catch {}
+  const opts = all.map((r) => `<option value="${esc(r.id)}">${esc(r.meta.label)} · ${esc(timeAgo(r.meta.at))} · ${r.meta.count}</option>`).join('');
+  $('cmpScanA').innerHTML = opts;
+  $('cmpScanB').innerHTML = opts;
+  if (all.length > 1) $('cmpScanB').selectedIndex = 1;
+  $('cmpScanGo').disabled = all.length < 2;
+  if (all.length < 2) $('cmpScanOut').innerHTML = '<span class="tiny muted">Save at least two scans to compare them.</span>';
+}
+
+async function compareSavedScans() {
+  const [a, b] = await Promise.all([DB.get('scans', $('cmpScanA').value), DB.get('scans', $('cmpScanB').value)]);
+  if (!a || !b || a.id === b.id) {
+    $('cmpScanOut').innerHTML = '<span class="tiny muted">Pick two different scans.</span>';
+    return;
+  }
+  const [newer, older] = a.meta.at >= b.meta.at ? [a, b] : [b, a];
+  const oldMap = new Map(older.spots.map((s) => [s.id, s]));
+  const newMap = new Map(newer.spots.map((s) => [s.id, s]));
+  const overlap = newer.meta.bbox && older.meta.bbox;
+  const inBoth = (s) => !overlap || (inBbox(s.lat, s.lon, newer.meta.bbox) && inBbox(s.lat, s.lon, older.meta.bbox));
+  const added = newer.spots.filter((s) => !oldMap.has(s.id) && inBoth(s));
+  const removed = older.spots.filter((s) => !newMap.has(s.id) && inBoth(s));
+  const changed = newer.spots.filter((s) => oldMap.has(s.id) && (oldMap.get(s.id).cat !== s.cat || oldMap.get(s.id).name !== s.name));
+  const row = (s) => `<li class="trip-saved" ${S.byId.has(s.id) ? `data-id="${esc(s.id)}" style="cursor:pointer"` : ''}><div><b>${esc(s.name || titleCase(s.kind))}</b><br><small class="muted">${esc(CATS[s.cat] ? CATS[s.cat].label : s.cat)} · ${esc(s.kind)}</small></div></li>`;
+  const group = (title, list) => `<details ${list.length ? 'open' : ''}><summary class="tiny" style="cursor:pointer"><b>${esc(title)}</b> (${list.length})</summary><ul class="list" style="margin-top:6px">${list.slice(0, 100).map(row).join('')}</ul></details>`;
+  $('cmpScanOut').innerHTML = `<div class="tiny muted">${esc(older.meta.label)} (${esc(fmtDate(older.meta.at))}) → ${esc(newer.meta.label)} (${esc(fmtDate(newer.meta.at))})</div>
+    ${group('New spots', added)}${group('No longer tagged', removed)}${group('Category or name changed', changed)}`;
+}
+
+/* ---------------------------------------------------------------------------
+   Crew share links: the spots ride inside the link itself (no server).
+   --------------------------------------------------------------------------- */
+function b64urlEncode(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function b64urlDecode(text) {
+  const s = atob(text.replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+async function deflate(str) {
+  const cs = new CompressionStream('deflate-raw');
+  const stream = new Blob([str]).stream().pipeThrough(cs);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+async function inflate(bytes) {
+  const ds = new DecompressionStream('deflate-raw');
+  const stream = new Blob([bytes]).stream().pipeThrough(ds);
+  return new Response(stream).text();
+}
+
+const SHARE_MAX = 150;
+
+async function makeShareLink(list) {
+  if (typeof CompressionStream === 'undefined') throw new Error('This browser can\u2019t make share links');
+  const items = list.slice(0, SHARE_MAX).map((s) => [
+    Number(s.lat.toFixed(5)), Number(s.lon.toFixed(5)), (s.name || '').slice(0, 80), s.cat, (s.kind || '').slice(0, 60), s.source === 'osm' ? s.id : ''
+  ]);
+  const packed = b64urlEncode(await deflate(JSON.stringify({ v: 1, items })));
+  return `${location.origin}${location.pathname}#share=${packed}`;
+}
+
+async function shareFiltered() {
+  const list = S.filtered.filter((s) => !s.ghost);
+  if (!list.length) return toast('Nothing to share with the current filters.', 'err');
+  try {
+    const link = await makeShareLink(list);
+    await copyText(link);
+    toast(list.length > SHARE_MAX ? `Link copied with the top ${SHARE_MAX} of ${list.length} spots.` : `Link with ${list.length} spots copied. Paste it to your crew.`, 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+/* Read a share link: it holds only names, coordinates and categories — no notes. */
+async function readShareFromHash() {
+  const m = location.hash.match(/^#share=([\w-]+)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  let data;
+  try {
+    data = JSON.parse(await inflate(b64urlDecode(m[1])));
+  } catch {
+    toast('That share link looks broken.', 'err');
+    return;
+  }
+  const items = (data.items || []).slice(0, SHARE_MAX)
+    .filter((x) => Array.isArray(x) && isFinite(x[0]) && isFinite(x[1]))
+    .map(([lat, lon, name, cat, kind, osmId]) => ({
+      lat: Number(lat),
+      lon: Number(lon),
+      name: String(name || '').slice(0, 120),
+      id: /^(node|way|relation)\/\d+$/.test(osmId || '') ? osmId : '',
+      props: { kind: String(kind || '').slice(0, 80), shared_category: CATS[cat] ? cat : 'imported' }
+    }));
+  if (!items.length) return;
+  const ok = await askUser(`Add ${items.length} shared spots?`, 'Someone shared a list of spots with you. They\u2019ll be added to your map as imported spots. Nothing else is changed.', [
+    { label: 'No thanks', value: false },
+    { label: 'Add them', value: true, kind: 'primary' }
+  ]);
+  if (!ok) return;
+  const r = mergeImported(items);
+  S.enabledCats.add('imported');
+  linkCivic();
+  scoreAll();
+  refreshAll();
+  persistImports();
+  toast(`Added ${r.added} shared spots (${r.merged} you already had)`, 'ok');
+  if (items.length) map.fitBounds(L.latLngBounds(items.map((x) => [x.lat, x.lon])).pad(0.1));
+}
+
+/* ---------------------------------------------------------------------------
+   Wiring for the extras
+   --------------------------------------------------------------------------- */
+function wireExtras() {
+  // Photos in the drawer
+  $('drawerBody').addEventListener('change', (e) => {
+    if (e.target.id === 'dPhotoInput' && S.selectedId) {
+      addPhotos(S.selectedId, e.target.files);
+      e.target.value = '';
+    }
+  });
+  $('drawerBody').addEventListener('click', (e) => {
+    const a = e.target.closest('[data-photo]');
+    if (!a) return;
+    e.preventDefault();
+    const box = $('dMyPhotos');
+    if (box && box._photos) openViewer(box._photos, Number(a.dataset.photo));
+  });
+  const drawer = $('drawer');
+  drawer.addEventListener('dragover', (e) => {
+    if (S.selectedId && [...(e.dataTransfer.items || [])].some((i) => i.kind === 'file')) e.preventDefault();
+  });
+  drawer.addEventListener('drop', (e) => {
+    if (!S.selectedId || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    addPhotos(S.selectedId, e.dataTransfer.files);
+  });
+  $('pvPrev').addEventListener('click', () => stepViewer(-1));
+  $('pvNext').addEventListener('click', () => stepViewer(1));
+  $('pvClose').addEventListener('click', () => closeModal('photoModal'));
+  $('pvDelete').addEventListener('click', deleteViewerPhoto);
+  $('pvCaption').addEventListener('change', saveCaption);
+  $('photoModal').addEventListener('keydown', (e) => {
+    if (e.target.id === 'pvCaption') return;
+    if (e.key === 'ArrowLeft') stepViewer(-1);
+    if (e.key === 'ArrowRight') stepViewer(1);
+  });
+
+  // Timelapse
+  $('tlPlay').addEventListener('click', () => timelapse.toggle());
+  $('tlSpeed').addEventListener('change', () => {
+    if (timelapse.timer) timelapse.play();
+  });
+  $('tgCompare').addEventListener('click', () => timelapse.stop());
+
+  // Box select
+  initBoxSelect();
+
+  // Compare scans
+  $('cmpScanGo').addEventListener('click', compareSavedScans);
+  $('cmpScanOut').addEventListener('click', (e) => {
+    const li = e.target.closest('[data-id]');
+    if (li) openDrawer(li.dataset.id, { fly: true });
+  });
+  $('tabs').addEventListener('click', (e) => {
+    if (e.target.closest('[data-tab=layers]')) renderScanCompareControls();
+  });
+
+  // Share
+  $('shareList').addEventListener('click', shareFiltered);
+  window.addEventListener('hashchange', readShareFromHash);
+}
+</script>
+<script>
+'use strict';
+/* =========================================================================
    Keyboard shortcuts, onboarding, event wiring, offline handling, boot
    ========================================================================= */
 
@@ -7693,11 +8184,13 @@ async function boot() {
   syncOverlayControls();
   renderShortcutHelp();
   wire();
+  wireExtras();
   switchTab(ui.tab || 'spots');
   applyOnlineState();
 
   // Data: imports, last scan, city data
   loadImports();
+  await refreshPhotoCounts();
   await loadCachedCivic();
   const hadScan = await loadCachedScan();
   if (!hadScan) {
@@ -7708,6 +8201,7 @@ async function boot() {
   renderCivicStatus();
   renderHistory();
   openFromHash();
+  readShareFromHash();
 
   if (!LS.get(KEYS.onboarded, false)) showOnboarding();
   else if (!hadScan) setStatus('Ready. Pick an area and scan, or load your last scan.');
