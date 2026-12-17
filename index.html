@@ -35,6 +35,7 @@
   --imported: #c792ea;
   --landmark: #c9a66b;
   --closed: #ff8a65;
+  --underground: #b388ff;
   --radius: 10px;
   --header-h: 64px;
   --side-w: 380px;
@@ -1662,6 +1663,40 @@ a.offline {
   pointer-events: none;
 }
 
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.photo-grid a {
+  position: relative;
+  display: block;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  aspect-ratio: 4 / 3;
+  background: #0d1117;
+}
+
+.photo-grid img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.photo-grid span {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  background: rgba(0, 0, 0, .75);
+  color: #fff;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
 @media print {
   header,
   #side,
@@ -1952,6 +1987,13 @@ a.offline {
       <div id="civicDetected" class="stack tiny"></div>
       <button id="redetect" class="small">Re-detect columns</button>
 
+      <div class="section-title">Street photos</div>
+      <div class="field">
+        <label for="setMapillary">Mapillary access token (free)</label>
+        <input type="password" id="setMapillary" spellcheck="false" autocomplete="off" placeholder="MLY|…">
+        <span class="tiny muted">Get one free: sign up at mapillary.com → Dashboard → Developers → Register an application, then copy its "Client Token". It's saved only in this browser.</span>
+      </div>
+
       <div class="section-title">Trip defaults</div>
       <div class="field">
         <label for="setMph">Average driving speed (mph)</label>
@@ -2129,7 +2171,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.1.0';
+const APP_VERSION = '3.2.0';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -2157,6 +2199,7 @@ const CATS = {
   abandoned:  { label: 'Abandoned',  hex: '#ffb020', css: 'var(--abandoned)' },
   disused:    { label: 'Disused',    hex: '#4fc3f7', css: 'var(--disused)' },
   brownfield: { label: 'Brownfield', hex: '#9ccc65', css: 'var(--brownfield)' },
+  underground: { label: 'Underground & bunkers', hex: '#b388ff', css: 'var(--underground)' },
   closed:     { label: 'Recently closed', hex: '#ff8a65', css: 'var(--closed)' },
   landmark:   { label: 'Old structures', hex: '#c9a66b', css: 'var(--landmark)' },
   imported:   { label: 'Imported',   hex: '#c792ea', css: 'var(--imported)' }
@@ -2203,7 +2246,8 @@ const INTERESTING_KINDS = [
   'ranch', 'gas_station', 'fuel', 'bank', 'courthouse', 'mansion', 'castle',
   'distillery', 'drive-in', 'observatory', 'greenhouse', 'cannery', 'ice_house',
   'lumber', 'foundry', 'kiln', 'radio', 'transmitter', 'bowling', 'skating',
-  'arcade', 'restaurant', 'diner', 'dancehall', 'armory'
+  'arcade', 'restaurant', 'diner', 'dancehall', 'armory',
+  'cave', 'adit', 'mineshaft', 'mine_shaft', 'bunker', 'tunnel', 'underground'
 ];
 
 /* Default score weights (points available per factor). */
@@ -2245,6 +2289,7 @@ const DEFAULT_SETTINGS = {
   homeDist: 0,
   showRail: false,
   landmarks: true,
+  mapillaryToken: '',
   hideGhosts: false,
   base: 'sat',
   cluster: true,
@@ -2842,6 +2887,18 @@ function buildOverpassQuery(bbox) {
     lines.push(`  nwr["${k}"]["end_date"](${bb});`);
     lines.push(`  nwr["${k}"]["opening_hours"~"^(closed|off)$"](${bb});`);
   }
+  // Underground and hidden places: caves, mines, bunkers, underground buildings, old tunnels.
+  lines.push(
+    `  nwr["natural"="cave_entrance"](${bb});`,
+    `  nwr["man_made"~"^(adit|mineshaft)$"](${bb});`,
+    `  nwr["historic"~"^(mine|mine_shaft|bunker)$"](${bb});`,
+    `  nwr["military"="bunker"](${bb});`,
+    `  nwr["building"="bunker"](${bb});`,
+    `  nwr["location"="underground"]["building"](${bb});`,
+    `  way["tunnel"]["railway"~"^(abandoned|disused)$"](${bb});`,
+    `  way["tunnel"]["abandoned:railway"](${bb});`,
+    `  way["tunnel"]["disused:railway"](${bb});`
+  );
   if (S.settings.landmarks) {
     lines.push(
       `  nwr["historic"~"${LANDMARK_HISTORIC}"](${bb});`,
@@ -2893,8 +2950,32 @@ function isLinearOnly(t, osmType) {
   return !life.some((k) => LINEAR_OK.test(t[k])) && !LINEAR_OK.test(t.railway || '');
 }
 
+/* Caves, mines, bunkers, underground buildings and old tunnels. */
+function isUnderground(t) {
+  if (t.natural === 'cave_entrance') return true;
+  if (/^(adit|mineshaft)$/.test(t.man_made || '')) return true;
+  if (/^(mine|mine_shaft|bunker)$/.test(t.historic || '')) return true;
+  if (t.military === 'bunker' || t.building === 'bunker') return true;
+  if (t.location === 'underground' && t.building) return true;
+  if (t.tunnel && t.tunnel !== 'no' && (/^(abandoned|disused)$/.test(t.railway || '') || t['abandoned:railway'] || t['disused:railway'])) return true;
+  return false;
+}
+
+/* Small things that aren't buildings or places worth a look. */
+const JUNK_LEISURE = /^(pitch|playground|park|garden|dog_park|picnic_table|fitness_station|track|golf_course)$/;
+function isJunk(t) {
+  if (t.building) return false;
+  if (JUNK_LEISURE.test(t.leisure || t['disused:leisure'] || t['abandoned:leisure'] || '')) return true;
+  if ((t.aeroway || t['abandoned:aeroway'] || t['disused:aeroway']) && !/hangar|terminal/.test(`${t.aeroway} ${t['abandoned:aeroway']} ${t['disused:aeroway']}`)) return true;
+  if (/^(parking|parking_space|bench|waste_basket|vending_machine|telephone|post_box|bicycle_parking)$/.test(t.amenity || t['disused:amenity'] || t['abandoned:amenity'] || '')) return true;
+  if (t.highway || t['abandoned:highway'] || t['disused:highway']) return true;
+  return false;
+}
+
 function classify(t, osmType = 'way') {
   if (isGoneOrUnbuilt(t)) return null;
+  if (isUnderground(t)) return 'underground';
+  if (isJunk(t)) return null;
   if (isLinearOnly(t, osmType)) return null;
   if (/^(ruins|collapsed|derelict)$/.test(t.building || '') || tagOn(t.ruins) || t.historic === 'ruins') {
     return 'ruins';
@@ -2959,6 +3040,14 @@ function isAbandonedLine(t) {
 
 /* Human-readable "what was it" label. */
 function describe(t) {
+  if (isUnderground(t)) {
+    if (t.natural === 'cave_entrance') return 'cave entrance';
+    if (/^(adit|mineshaft)$/.test(t.man_made || '')) return t.man_made === 'adit' ? 'mine adit' : 'mine shaft';
+    if (/^(mine|mine_shaft)$/.test(t.historic || '')) return 'old mine';
+    if (t.military === 'bunker' || t.building === 'bunker' || t.historic === 'bunker') return `${t.bunker_type ? `${t.bunker_type.replace(/_/g, ' ')} ` : ''}bunker`;
+    if (t.tunnel) return 'old rail tunnel';
+    return 'underground building';
+  }
   for (const k of Object.keys(t)) {
     const m = k.match(/^(abandoned|disused|was):(.+)$/);
     if (m && /^(name|start_date|end_date|note|description|source)/.test(m[2])) continue;
@@ -3276,6 +3365,7 @@ async function runScan() {
   }
 
   S.scanning = true;
+  S.scanTarget = target;
   S.abort = new AbortController();
   setScanButton();
   setProgress(0, true);
@@ -3755,7 +3845,8 @@ function normalizeCivic(kind, raw, info) {
 /* The scan's bbox, padded by about 200 m. */
 function civicBbox() {
   let b;
-  if (S.scanMeta && S.scanMeta.bbox) b = S.scanMeta.bbox;
+  if (S.scanning && S.scanTarget) b = S.scanTarget.bbox;
+  else if (S.scanMeta && S.scanMeta.bbox) b = S.scanMeta.bbox;
   else {
     const v = map.getBounds();
     b = [v.getSouth(), v.getWest(), v.getNorth(), v.getEast()];
@@ -3924,7 +4015,7 @@ function matchRadius(s, base = S.settings.radius) {
 /* ---------------------------------------------------------------------------
    Urbex score
    --------------------------------------------------------------------------- */
-const TYPE_FACTOR = { ruins: 1, abandoned: 0.92, disused: 0.6, brownfield: 0.4, landmark: 0.3, closed: 0.55, imported: 0.6 };
+const TYPE_FACTOR = { ruins: 1, abandoned: 0.92, disused: 0.6, brownfield: 0.4, landmark: 0.3, closed: 0.55, underground: 0.95, imported: 0.6 };
 const VACANCY_WORDS = /vacant|abandon|unsecur|open and accessible|boarded|dangerous|substandard|dilapidat|squat|structure|trespass/i;
 const CLOSED_WORDS = /closed|resolved|complete|final|void|cancel/i;
 
@@ -4076,6 +4167,9 @@ function spotSignals(s) {
   if (t.access && /private|no/.test(t.access)) out.push({ level: 'warn', text: `OSM marks access as ${t.access}.` });
   if (t.barrier || t.fence_type) out.push({ level: 'warn', text: 'Mapped with a fence or barrier.' });
   if (s.cat === 'brownfield') out.push({ level: 'warn', text: 'Brownfield land can have soil or chemical contamination.' });
+  if (s.cat === 'underground') {
+    out.push({ level: 'bad', text: 'Underground spaces are the most dangerous kind: bad air (low oxygen, gases), flooding, collapse and no phone signal. Many Austin caves are protected habitat and closed to the public. Look from the map only.' });
+  }
   if (s.cat === 'closed') {
     const y = closedYear(t);
     out.push({ level: 'warn', text: `Closed business${y ? ` (closed around ${y})` : ''}. Closed doesn't mean abandoned: the building may have a new tenant, be for lease, or be watched by the owner.` });
@@ -5171,6 +5265,11 @@ function renderDrawer() {
     </section>
 
     <section class="drawer-section">
+      <h3>Street photos <span class="tiny">newest first</span></h3>
+      <div id="dPhotos" class="tiny muted">Loading…</div>
+    </section>
+
+    <section class="drawer-section">
       <h3>Safety &amp; ownership signals</h3>
       ${spotSignals(s).map((x) => `<div class="signal ${x.level}">${esc(x.text)}</div>`).join('')}
     </section>
@@ -5233,6 +5332,76 @@ function renderDrawer() {
       ${s.firstSeen ? `<div>First seen in your scans ${esc(fmtDate(s.firstSeen))} · last seen ${esc(fmtDate(s.lastSeen))}</div>` : ''}
       <div>${esc(s.id)}</div>
     </section>`;
+  loadStreetPhotos(s);
+}
+
+/* ---------------------------------------------------------------------------
+   Street-level photos (Mapillary, free token) + Street View link
+   --------------------------------------------------------------------------- */
+const photoCache = new Map();
+
+function streetViewLink(s) {
+  return `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${s.lat.toFixed(6)},${s.lon.toFixed(6)}`;
+}
+
+async function loadStreetPhotos(s) {
+  const box = $('dPhotos');
+  if (!box) return;
+  const sv = `<a href="${esc(streetViewLink(s))}" target="_blank" rel="noopener noreferrer">Open Google Street View here</a> (often a few years old — check the date in the corner).`;
+  const token = (S.settings.mapillaryToken || '').trim();
+  if (!token) {
+    box.innerHTML = `${sv}<br><br>For newer, dated photos from Mapillary, paste a free Mapillary access token in Settings → Street photos.`;
+    return;
+  }
+  if (!navigator.onLine) {
+    box.innerHTML = `Photos need internet. ${sv}`;
+    return;
+  }
+  let list = photoCache.get(s.id);
+  if (!list) {
+    // Look about 120 m around the spot (more for big buildings).
+    const r = 120 + Math.min(200, Math.sqrt(s.area || 0));
+    const dLat = r / 111000;
+    const dLon = r / (111000 * Math.cos(s.lat * RAD));
+    const u = new URL('https://graph.mapillary.com/images');
+    u.searchParams.set('access_token', token);
+    u.searchParams.set('fields', 'id,captured_at,thumb_1024_url,compass_angle,computed_geometry');
+    u.searchParams.set('bbox', [s.lon - dLon, s.lat - dLat, s.lon + dLon, s.lat + dLat].map((n) => n.toFixed(6)).join(','));
+    u.searchParams.set('limit', '200');
+    try {
+      const text = await fetchWithProgress(u.toString(), { timeoutMs: 20000 });
+      const data = JSON.parse(text).data || [];
+      list = data
+        .filter((p) => p.thumb_1024_url && /^https:\/\//.test(p.thumb_1024_url))
+        .map((p) => {
+          const c = (p.computed_geometry && p.computed_geometry.coordinates) || null;
+          // Prefer photos whose camera points toward the spot.
+          let facing = 0;
+          if (c && p.compass_angle != null) {
+            const bearing = (Math.atan2((s.lon - c[0]) * Math.cos(s.lat * RAD), s.lat - c[1]) * 180) / Math.PI;
+            const diff = Math.abs((((bearing - p.compass_angle) % 360) + 540) % 360 - 180);
+            facing = diff < 45 ? 1 : 0;
+          }
+          return { id: String(p.id), at: Number(p.captured_at) || 0, url: p.thumb_1024_url, facing };
+        })
+        .sort((a, b) => b.facing - a.facing || b.at - a.at);
+      photoCache.set(s.id, list);
+    } catch (e) {
+      box.innerHTML = `Couldn't load Mapillary photos (${esc(e.status === 401 || e.status === 403 ? 'check your token in Settings' : e.message)}). ${sv}`;
+      return;
+    }
+  }
+  if (S.selectedId !== s.id || !$('dPhotos')) return;
+  if (!list.length) {
+    box.innerHTML = `No Mapillary photos within about 120 m. ${sv}`;
+    return;
+  }
+  const newest = Math.max(...list.map((p) => p.at));
+  const shown = list.slice(0, 6);
+  box.classList.remove('muted');
+  box.innerHTML = `<div class="tiny muted" style="margin-bottom:6px">${list.length} photos nearby · newest from ${esc(fmtDate(newest))}. Ones facing the spot come first.</div>
+    <div class="photo-grid">${shown.map((p) => `<a href="https://www.mapillary.com/app/?pKey=${encodeURIComponent(p.id)}" target="_blank" rel="noopener noreferrer"><img src="${esc(p.url)}" alt="Street photo near this spot, ${esc(fmtDate(p.at))}" loading="lazy"><span>${esc(fmtDate(p.at))}</span></a>`).join('')}</div>
+    <div class="tiny muted" style="margin-top:6px">${sv} Photos © Mapillary contributors (CC BY-SA).</div>`;
 }
 
 /* Drawer actions, via one delegated handler. */
@@ -5537,6 +5706,7 @@ function renderSettings() {
   $('setCivicLimit').value = S.settings.civicLimit;
   $('setMph').value = S.settings.avgMph;
   $('setStopMin').value = S.settings.stopMinutes;
+  $('setMapillary').value = S.settings.mapillaryToken || '';
   renderDetectedCols();
   renderStorage();
   $('aboutBox').innerHTML = `Austin urbex scanner v${esc(APP_VERSION)}.<br>
@@ -6478,7 +6648,7 @@ function makeBackup() {
     app: 'austin-urbex-scanner',
     version: APP_VERSION,
     exportedAt: new Date().toISOString(),
-    settings: S.settings,
+    settings: { ...S.settings, mapillaryToken: '' },
     notes: S.notes,
     trip: { ids: S.trip, start: S.settings.tripStart, snapshots: S.tripSnap },
     trips: S.trips,
@@ -7116,6 +7286,13 @@ function wire() {
   numSetting('setCivicLimit', 'civicLimit', 500, 50000);
   numSetting('setMph', 'avgMph', 10, 70, renderTrip);
   numSetting('setStopMin', 'stopMinutes', 0, 180, renderTrip);
+  $('setMapillary').addEventListener('change', () => {
+    S.settings.mapillaryToken = $('setMapillary').value.trim();
+    saveSettings();
+    photoCache.clear();
+    toast(S.settings.mapillaryToken ? 'Mapillary token saved in this browser' : 'Mapillary token removed', 'ok');
+    if (S.selectedId) renderDrawer();
+  });
   idSetting('setCodeId', 'codeId');
   idSetting('setPermitId', 'permitId');
   idSetting('setDemoId', 'demoId');
