@@ -2064,6 +2064,21 @@ a.offline {
         <div id="civicStatus" class="tiny muted">Not loaded.</div>
       </div>
 
+      <div class="section-title">Find possible abandoned buildings</div>
+      <div class="card stack">
+        <p class="tiny muted" style="margin:0">Checks every sizeable non-home building in the map view: is a business mapped inside, are there plants on the roof or overgrown grounds in the latest satellite photo, and city vacancy or demolition records nearby. Homes and residential areas are skipped. Results are <b>unverified guesses</b> with the reasons listed. Zoom to neighborhood level first.</p>
+        <div class="range-row">
+          <label for="finderThreshold">Confidence</label>
+          <input type="range" id="finderThreshold" min="35" max="90" step="5" value="55">
+          <output id="finderThresholdVal">55</output>
+        </div>
+        <div class="row">
+          <button id="finderBtn" class="primary">Find in this view</button>
+          <button id="finderClear" class="small">Clear results</button>
+        </div>
+        <div id="finderStatus" class="tiny muted">Not run yet.</div>
+      </div>
+
       <div class="section-title">Map overlays</div>
       <div class="card stack">
         <label class="check"><input type="checkbox" id="lyStartAtMe"> Open the map where I am (location is never saved)</label>
@@ -2073,7 +2088,7 @@ a.offline {
         <label class="check"><input type="checkbox" id="lyLegend" checked> Legend</label>
         <label class="check"><input type="checkbox" id="lyRail"> Abandoned rail lines and roads</label>
         <label class="check"><input type="checkbox" id="lyLandmarks"> Include old structures (historic buildings, silos, water towers) in scans</label>
-        <label class="check"><input type="checkbox" id="lyExtra"> Add EPA brownfields, USGS old mines and Wikidata closed places to scans</label>
+        <label class="check"><input type="checkbox" id="lyExtra"> Add EPA brownfields, USGS old mines, Wikidata and Overture closed places to scans</label>
       </div>
 
       <div class="section-title">Saved scans</div>
@@ -2195,6 +2210,7 @@ a.offline {
       <button id="tgCompare" title="Then vs now (X)"><span class="led"></span>Then vs now</button>
       <button id="tgCivic" title="City records (R)"><span class="led"></span>City records</button>
       <button id="tgDraw" title="Draw a scan box (D)"><span class="led"></span>Draw scan box</button>
+      <button id="tgFinder" title="Look for possible empty buildings in this view"><span class="led"></span>Find possible</button>
       <button id="nearMeBtn" title="Show spots near you (asks for your location, never saved)"><span class="led"></span>Near me</button>
       <button id="tgLocate" title="Center on Austin"><span class="led"></span>Recenter</button>
     </div>
@@ -2392,7 +2408,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.7.1';
+const APP_VERSION = '3.8.0';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -3927,13 +3943,36 @@ async function fetchWikidataClosed(bbox) {
   return out.filter(Boolean);
 }
 
+/* Overture Maps places marked permanently closed, pre-filtered for Greater Austin
+   (storefronts and buildings only; home-run businesses, clinic suites and
+   personal names removed) and shipped with the site as data/overture-closed-austin.json. */
+let overtureCache = null;
+
+async function fetchOvertureClosed(bbox) {
+  if (!overtureCache) {
+    if (location.protocol === 'file:') throw new Error('only available on the website version');
+    const text = await fetchWithProgress('data/overture-closed-austin.json', { timeoutMs: 20000 });
+    overtureCache = JSON.parse(text);
+  }
+  return (overtureCache.items || [])
+    .filter(([lat, lon]) => inBbox(lat, lon, bbox))
+    .map(([lat, lon, name, cat, id, upd]) => extSpot(`ov/${id}`, lat, lon, 'closed', name,
+      `closed ${String(cat || 'business').replace(/_/g, ' ')}`, {
+        source: 'Overture Maps',
+        overture_category: cat,
+        last_update: upd || ''
+      }))
+    .filter(Boolean);
+}
+
 /* Run all extra sources side by side; a source that fails just adds nothing. */
 async function fetchExtraSources(bbox) {
   if (!S.settings.extraSources) return { spots: [], report: [] };
   const jobs = [
     ['EPA brownfields', fetchEpaBrownfields],
     ['USGS old mines', fetchOldMines],
-    ['Wikidata closed places', fetchWikidataClosed]
+    ['Wikidata closed places', fetchWikidataClosed],
+    ['Overture closed businesses', fetchOvertureClosed]
   ];
   const results = await Promise.allSettled(jobs.map(([, fn]) => fn(bbox)));
   const spots = [];
@@ -4567,11 +4606,18 @@ function spotSignals(s) {
   if (t.access && /private|no/.test(t.access)) out.push({ level: 'warn', text: `OSM marks access as ${t.access}.` });
   if (t.barrier || t.fence_type) out.push({ level: 'warn', text: 'Mapped with a fence or barrier.' });
   if (s.cat === 'brownfield') out.push({ level: 'warn', text: 'Brownfield land can have soil or chemical contamination.' });
+  if (s.source === 'cand') {
+    out.unshift({ level: 'warn', text: 'Unverified guess from the candidate finder. Check the satellite and street photos before treating it as abandoned.' });
+    for (const r of String(t.candidate_reasons || '').split(' | ').filter(Boolean)) out.splice(1, 0, { level: '', text: `Why it was flagged: ${r}` });
+  }
   if (t.source === 'EPA ACRES brownfields') {
     out.push({ level: 'warn', text: 'EPA brownfield record: the site had suspected contamination and got cleanup or assessment money. Many have since been cleaned up and rebuilt — check the satellite photo.' });
   }
   if (t.source === 'USGS Mineral Resources Data System') {
     out.push({ level: 'warn', text: 'Old USGS mining record, often decades old. Old pits and quarries can have sheer drops, loose rock and deep water.' });
+  }
+  if (t.source === 'Overture Maps') {
+    out.push({ level: 'warn', text: `Overture Maps lists this business as permanently closed${t.last_update ? ` (record updated ${t.last_update})` : ''}. The business is gone, but the building may have a new tenant or be shared with others.` });
   }
   if (t.source === 'Wikidata') {
     out.push({ level: '', text: 'From Wikidata: this place has a recorded closing date. The building may have been reused or torn down since.' });
@@ -6149,6 +6195,8 @@ function renderSettings() {
     City records from the <a href="https://data.austintexas.gov/" target="_blank" rel="noopener noreferrer">City of Austin Open Data Portal</a>.<br>
     Imagery © Esri and its partners; older imagery from Esri World Imagery Wayback.<br>
     Street tiles © CARTO; topographic tiles © OpenTopoMap (CC-BY-SA).<br>
+    Closed-business data © Overture Maps Foundation and contributors (release 2026-12-16).<br>
+    Also uses EPA ACRES brownfields, the USGS Mineral Resources Data System and Wikidata (CC0).<br>
     Built with Leaflet, Leaflet.markercluster and Leaflet.heat.<br>
     Everything you save stays in this browser. Nothing is sent anywhere.`;
 }
@@ -7822,6 +7870,381 @@ function wireExtras() {
 <script>
 'use strict';
 /* =========================================================================
+   Candidate finder: looks at every sizeable non-home building in the map
+   view and flags ones that show signs of being empty. Results are
+   "Possible (unverified)" spots with the reasons spelled out.
+   Homes are never analyzed: residential building types and anything inside
+   a residential area (unless clearly commercial/industrial) are skipped.
+   ========================================================================= */
+
+const FINDER_MIN_ZOOM = 14;
+const FINDER_MIN_AREA = 600;          // m², roughly 6,500 sq ft
+const FINDER_MAX_SAT = 80;            // satellite checks per run
+const RESIDENTIAL_BUILDING = /^(house|residential|apartments|detached|semidetached_house|terrace|bungalow|cabin|dormitory|houseboat|static_caravan|trailer|garage|garages|shed|carport|roof|hut|farm|annexe|ger)$/;
+const CLEARLY_NONRESIDENTIAL = /^(commercial|industrial|retail|warehouse|office|school|hospital|church|chapel|cathedral|hotel|motel|supermarket|kiosk|factory|manufacture|hangar|train_station|transportation|public|civic|government|college|university|kindergarten|sports_hall|stadium|storage_tank|silo|barn|stable|greenhouse|service|data_center)$/;
+
+CATS.candidate = { label: 'Possible (unverified)', hex: '#e0e0e0', css: '#e0e0e0' };
+TYPE_FACTOR.candidate = 0.5;
+
+const finder = { running: false, threshold: 55 };
+
+function finderQuery(bbox) {
+  const bb = bbox.map((n) => +n.toFixed(5)).join(',');
+  return `[out:json][timeout:60];
+(way["building"]["building"!~"${RESIDENTIAL_BUILDING.source}"](${bb}););
+out tags geom;
+(
+  nwr["shop"](${bb}); nwr["amenity"](${bb}); nwr["office"](${bb}); nwr["craft"](${bb});
+  nwr["healthcare"](${bb}); nwr["tourism"](${bb}); nwr["leisure"]["leisure"!~"^(park|pitch|playground|garden)$"](${bb});
+  nwr["company"](${bb});
+);
+out tags center;
+(way["landuse"="residential"](${bb}); relation["landuse"="residential"](${bb}););
+out geom;`;
+}
+
+/* Ray casting point-in-polygon on [{lat, lon}] rings. */
+function pointInRing(lat, lon, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i];
+    const b = ring[j];
+    if (((a.lat > lat) !== (b.lat > lat)) && lon < ((b.lon - a.lon) * (lat - a.lat)) / (b.lat - a.lat) + a.lon) inside = !inside;
+  }
+  return inside;
+}
+
+function ringsOf(el) {
+  if (el.type === 'way' && Array.isArray(el.geometry)) return [el.geometry.map((p) => ({ lat: p.lat, lon: p.lon }))];
+  if (el.type === 'relation' && Array.isArray(el.members)) {
+    return el.members.filter((m) => m.role !== 'inner' && Array.isArray(m.geometry)).map((m) => m.geometry.map((p) => ({ lat: p.lat, lon: p.lon })));
+  }
+  return [];
+}
+
+/* ---------------------------------------------------------------------------
+   Satellite check: plants on the roof and how green the grounds are.
+   Uses a free Esri image of the building and its surroundings.
+   --------------------------------------------------------------------------- */
+function loadCorsImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image failed'));
+    img.src = url;
+  });
+}
+
+async function satelliteSignals(ring) {
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  for (const p of ring) {
+    minLat = Math.min(minLat, p.lat);
+    maxLat = Math.max(maxLat, p.lat);
+    minLon = Math.min(minLon, p.lon);
+    maxLon = Math.max(maxLon, p.lon);
+  }
+  // Square view: the building plus a margin of grounds around it.
+  const cLat = (minLat + maxLat) / 2;
+  const cLon = (minLon + maxLon) / 2;
+  const kLon = Math.cos(cLat * RAD);
+  const half = Math.max((maxLat - minLat) / 2, ((maxLon - minLon) / 2) * kLon) * 1.8 + 0.00025;
+  const w = cLon - half / kLon;
+  const e = cLon + half / kLon;
+  const s = cLat - half;
+  const n = cLat + half;
+  const size = 256;
+  const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=${w},${s},${e},${n}&bboxSR=4326&imageSR=4326&size=${size},${size}&format=jpg&f=image`;
+  const img = await loadCorsImage(url);
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0, size, size);
+  const px = g.getImageData(0, 0, size, size).data;
+  // Mask the footprint.
+  const mask = document.createElement('canvas');
+  mask.width = size;
+  mask.height = size;
+  const mg = mask.getContext('2d', { willReadFrequently: true });
+  mg.fillStyle = '#fff';
+  mg.beginPath();
+  ring.forEach((p, i) => {
+    const x = ((p.lon - w) / (e - w)) * size;
+    const y = ((n - p.lat) / (n - s)) * size;
+    if (i) mg.lineTo(x, y);
+    else mg.moveTo(x, y);
+  });
+  mg.closePath();
+  mg.fill();
+  const m = mg.getImageData(0, 0, size, size).data;
+  let roof = 0;
+  let roofGreen = 0;
+  let ground = 0;
+  let groundGreen = 0;
+  let roofDark = 0;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i];
+    const gr = px[i + 1];
+    const b = px[i + 2];
+    const exg = 2 * gr - r - b;          // excess-green vegetation index
+    const green = exg > 22 && gr > 50;
+    if (m[i] > 128) {
+      roof++;
+      if (green) roofGreen++;
+      if (r + gr + b < 150) roofDark++;
+    } else {
+      ground++;
+      if (green) groundGreen++;
+    }
+  }
+  return {
+    roofGreen: roof ? roofGreen / roof : 0,
+    roofDark: roof ? roofDark / roof : 0,
+    groundGreen: ground ? groundGreen / ground : 0,
+    imageUrl: url
+  };
+}
+
+/* ---------------------------------------------------------------------------
+   Scoring a candidate (0–100), with the reasons written out
+   --------------------------------------------------------------------------- */
+function scoreCandidate(c) {
+  let score = 25;
+  const why = [];
+  if (!c.businessInside) {
+    score += 20;
+    why.push('No business, office or school is mapped inside it');
+  }
+  const sqftArea = Math.round(c.area * 10.7639);
+  if (c.area >= 5000) {
+    score += 10;
+    why.push(`Large building (${sqftArea.toLocaleString()} sq ft)`);
+  } else if (c.area >= 1500) {
+    score += 5;
+  }
+  if (CLEARLY_NONRESIDENTIAL.test(c.tags.building || '')) {
+    score += 5;
+    why.push(`Mapped as a ${c.tags.building.replace(/_/g, ' ')} building`);
+  }
+  if (c.sat) {
+    if (c.sat.roofGreen > 0.12) {
+      score += 20;
+      why.push(`Plants showing on ${Math.round(c.sat.roofGreen * 100)}% of the roof in the latest satellite photo (overgrowth or roof damage)`);
+    } else if (c.sat.roofGreen > 0.05) {
+      score += 8;
+      why.push('Some plants showing on the roof');
+    }
+    if (c.sat.groundGreen > 0.55) {
+      score += 10;
+      why.push(`Grounds are ${Math.round(c.sat.groundGreen * 100)}% green — possibly overgrown`);
+    }
+  }
+  if (c.vacancyCodes) {
+    score += 15;
+    why.push(`${c.vacancyCodes} city code case${c.vacancyCodes > 1 ? 's' : ''} mentioning vacancy or an unsecured structure nearby`);
+  }
+  if (c.demos) {
+    score -= 25;
+    why.push('A demolition permit nearby — it may already be gone');
+  }
+  if (c.permits) {
+    score -= 15;
+    why.push('Recent construction permits — likely in use or being redone');
+  }
+  if (c.tags.name) score += 3;
+  return { score: Math.round(clamp(score, 0, 100)), why };
+}
+
+/* ---------------------------------------------------------------------------
+   Run the finder on the current map view
+   --------------------------------------------------------------------------- */
+async function runFinder() {
+  if (finder.running) return;
+  if (map.getZoom() < FINDER_MIN_ZOOM) {
+    toast('Zoom in closer first (neighborhood level). The finder checks every building in view.', 'err');
+    return;
+  }
+  finder.running = true;
+  $('finderBtn').disabled = true;
+  $('finderStatus').textContent = 'Getting buildings in view…';
+  const b = map.getBounds();
+  const bbox = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()];
+  try {
+    const body = `data=${encodeURIComponent(finderQuery(bbox))}`;
+    let json = null;
+    for (const url of endpointsToTry()) {
+      try {
+        const text = await fetchWithProgress(url, { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeoutMs: 70000 });
+        json = JSON.parse(text);
+        break;
+      } catch (e) {
+        console.warn('finder', url, e.message);
+      }
+    }
+    if (!json) throw new Error('The map servers are busy. Try again in a few minutes.');
+
+    const buildings = [];
+    const pois = [];
+    const resAreas = [];
+    for (const el of json.elements || []) {
+      const t = el.tags || {};
+      if (t.building && el.type === 'way') buildings.push(el);
+      else if (t.landuse === 'residential') resAreas.push(...ringsOf(el));
+      else if (el.center || el.lat != null) pois.push({ lat: el.lat ?? el.center.lat, lon: el.lon ?? el.center.lon });
+    }
+    const poiIdx = new GridIndex(0.002);
+    pois.forEach((p) => poiIdx.add(p));
+    const civIdx = new GridIndex(0.002);
+    [...S.civic.codes, ...S.civic.permits, ...(S.civic.demos || [])].forEach((c) => civIdx.add(c));
+    const cutoff = Date.now() - S.settings.permitYears * 365.25 * 86400000;
+
+    const cands = [];
+    for (const el of buildings) {
+      const t = el.tags || {};
+      const id = `way/${el.id}`;
+      if (S.byId.has(id)) continue;                         // already a spot
+      if (t.shop || t.amenity || t.office || t.craft || t.healthcare || t.tourism || t.opening_hours || t.website) continue;
+      const ring = el.geometry.map((p) => ({ lat: p.lat, lon: p.lon }));
+      if (ring.length < 4) continue;
+      const area = polygonArea(ring.slice(0, -1));
+      if (area < FINDER_MIN_AREA) continue;
+      const cen = polygonCentroid(ring.slice(0, -1));
+      // Homes are off-limits: skip anything in a residential area unless it is clearly not a home.
+      const inResidential = resAreas.some((r) => pointInRing(cen.lat, cen.lon, r));
+      if (inResidential && !CLEARLY_NONRESIDENTIAL.test(t.building || '')) continue;
+      // A business inside the footprint, or right next to its centre, means it's in use.
+      const nearPois = poiIdx.near(cen.lat, cen.lon, Math.sqrt(area) / 2 + 20);
+      const businessInside = nearPois.some(({ item, d }) => pointInRing(item.lat, item.lon, ring) || d < 25);
+      const civ = civIdx.near(cen.lat, cen.lon, S.settings.radius + Math.min(120, Math.sqrt(area) / 2));
+      cands.push({
+        id, ring, area, lat: cen.lat, lon: cen.lon, tags: t, businessInside,
+        vacancyCodes: civ.filter(({ item }) => item.kind === 'code' && VACANCY_WORDS.test(`${item.type} ${item.desc}`)).length,
+        demos: civ.filter(({ item }) => item.kind === 'demo').length,
+        permits: civ.filter(({ item }) => item.kind === 'permit' && (!item.date || item.date.getTime() >= cutoff)).length
+      });
+    }
+    // Look at the most promising first: no business inside, biggest.
+    cands.sort((a, b2) => (a.businessInside - b2.businessInside) || (b2.area - a.area));
+    const toCheck = cands.filter((c) => !c.businessInside).slice(0, FINDER_MAX_SAT);
+    let done = 0;
+    const worker = async () => {
+      while (toCheck.length) {
+        const c = toCheck.shift();
+        try {
+          c.sat = await satelliteSignals(c.ring);
+        } catch {
+          c.sat = null;
+        }
+        done++;
+        $('finderStatus').textContent = `Checking satellite photos: ${done} of ${Math.min(FINDER_MAX_SAT, cands.filter((x) => !x.businessInside).length)}…`;
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+
+    // Replace earlier candidates in this view with the new results.
+    const view = L.latLngBounds([bbox[0], bbox[1]], [bbox[2], bbox[3]]);
+    S.spots = S.spots.filter((s) => !(s.source === 'cand' && view.contains([s.lat, s.lon])));
+    let added = 0;
+    for (const c of cands) {
+      const { score, why } = scoreCandidate(c);
+      if (score < finder.threshold) continue;
+      const spot = hydrateSpot({
+        id: c.id,
+        osmType: 'way',
+        lat: c.lat,
+        lon: c.lon,
+        cat: 'candidate',
+        tags: { ...c.tags, candidate_score: String(score), candidate_reasons: why.join(' | ') },
+        name: c.tags.name || '',
+        kind: `possible empty ${(c.tags.building && c.tags.building !== 'yes' ? c.tags.building.replace(/_/g, ' ') : 'building')}`,
+        interesting: interestingMatches(c.tags),
+        area: c.area,
+        outline: [c.ring],
+        source: 'cand',
+        firstSeen: Date.now(),
+        lastSeen: Date.now()
+      });
+      spot.candidateScore = score;
+      S.spots.push(spot);
+      added++;
+    }
+    S.byId = new Map(S.spots.map((s) => [s.id, s]));
+    S.enabledCats.add('candidate');
+    persistCandidates();
+    linkCivic();
+    scoreAll();
+    refreshAll();
+    const checked = cands.length;
+    $('finderStatus').textContent = `Checked ${checked} non-home buildings in view · ${added} possible spot${added === 1 ? '' : 's'} at ${finder.threshold}+ confidence.`;
+    toast(added ? `Found ${added} possible spots. They're unverified — check the photos.` : 'No likely empty buildings in this view. Try another area or a lower threshold.', added ? 'ok' : '');
+  } catch (e) {
+    $('finderStatus').textContent = e.message;
+    toast(e.message, 'err');
+  } finally {
+    finder.running = false;
+    $('finderBtn').disabled = false;
+  }
+}
+
+/* Candidates keep their own confidence as the score shown, capped by the normal score rules. */
+const baseScoreSpot = scoreSpot;
+scoreSpot = function scoreSpotWithCandidates(s, ctx) {
+  const v = baseScoreSpot(s, ctx);
+  if (s.source === 'cand' && s.candidateScore != null) {
+    const n = getNote(s.id);
+    let score = s.candidateScore;
+    if (n.status === 'gone') score = 0;
+    else if (n.status === 'skip') score *= 0.5;
+    if (n.rating) score = score * 0.7 + n.rating * 6;
+    if (s.flags && s.flags.likelyGone) score = Math.min(score, 25);
+    s.score = Math.round(clamp(score, 0, 100));
+    return s.score;
+  }
+  return v;
+};
+
+function persistCandidates() {
+  LS.set('urbex.candidates.v3', S.spots.filter((s) => s.source === 'cand').map((s) => ({ ...stripSpot(s), candidateScore: s.candidateScore })));
+}
+
+function loadCandidates() {
+  for (const raw of LS.get('urbex.candidates.v3', [])) {
+    if (S.byId.has(raw.id)) continue;
+    const s = hydrateSpot(raw);
+    s.candidateScore = raw.candidateScore;
+    S.spots.push(s);
+    S.byId.set(s.id, s);
+  }
+}
+
+function clearCandidates() {
+  S.spots = S.spots.filter((s) => s.source !== 'cand');
+  S.byId = new Map(S.spots.map((s) => [s.id, s]));
+  persistCandidates();
+  refreshAll();
+  $('finderStatus').textContent = 'Cleared.';
+}
+
+function wireFinder() {
+  $('finderBtn').addEventListener('click', runFinder);
+  $('finderClear').addEventListener('click', clearCandidates);
+  $('finderThreshold').addEventListener('input', () => {
+    finder.threshold = Number($('finderThreshold').value);
+    $('finderThresholdVal').textContent = finder.threshold;
+  });
+  $('tgFinder').addEventListener('click', () => {
+    switchTab('layers');
+    runFinder();
+  });
+}
+</script>
+<script>
+'use strict';
+/* =========================================================================
    Keyboard shortcuts, onboarding, event wiring, offline handling, boot
    ========================================================================= */
 
@@ -8519,11 +8942,13 @@ async function boot() {
   renderShortcutHelp();
   wire();
   wireExtras();
+  wireFinder();
   switchTab(ui.tab || 'spots');
   applyOnlineState();
 
   // Data: imports, last scan, city data
   loadImports();
+  loadCandidates();
   await refreshPhotoCounts();
   await loadCachedCivic();
   const hadScan = await loadCachedScan();
