@@ -2408,7 +2408,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.8.0';
+const APP_VERSION = '3.8.1';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -8092,8 +8092,8 @@ async function runFinder() {
     const resAreas = [];
     for (const el of json.elements || []) {
       const t = el.tags || {};
-      if (t.building && el.type === 'way') buildings.push(el);
-      else if (t.landuse === 'residential') resAreas.push(...ringsOf(el));
+      if (t.landuse === 'residential') resAreas.push(...ringsOf(el));
+      else if (t.building && el.type === 'way' && Array.isArray(el.geometry)) buildings.push(el);
       else if (el.center || el.lat != null) pois.push({ lat: el.lat ?? el.center.lat, lon: el.lon ?? el.center.lon });
     }
     const poiIdx = new GridIndex(0.002);
@@ -8108,7 +8108,7 @@ async function runFinder() {
       const id = `way/${el.id}`;
       if (S.byId.has(id)) continue;                         // already a spot
       if (t.shop || t.amenity || t.office || t.craft || t.healthcare || t.tourism || t.opening_hours || t.website) continue;
-      const ring = el.geometry.map((p) => ({ lat: p.lat, lon: p.lon }));
+      const ring = el.geometry.filter(Boolean).map((p) => ({ lat: p.lat, lon: p.lon }));
       if (ring.length < 4) continue;
       const area = polygonArea(ring.slice(0, -1));
       if (area < FINDER_MIN_AREA) continue;
