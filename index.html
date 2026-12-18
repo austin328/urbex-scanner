@@ -2408,7 +2408,7 @@ a.offline {
    ========================================================================= */
 'use strict';
 
-const APP_VERSION = '3.8.1';
+const APP_VERSION = '3.8.2';
 
 /* ---------------------------------------------------------------------------
    Static configuration
@@ -7900,7 +7900,14 @@ out tags geom;
 );
 out tags center;
 (way["landuse"="residential"](${bb}); relation["landuse"="residential"](${bb}););
-out geom;`;
+out geom;
+(
+  way["amenity"~"^(school|college|university|hospital|kindergarten|place_of_worship|prison|clinic|library|community_centre|fire_station|police|townhall|courthouse)$"](${bb});
+  relation["amenity"~"^(school|college|university|hospital|kindergarten|place_of_worship|prison|clinic|library)$"](${bb});
+  way["landuse"~"^(education|religious|military|construction)$"](${bb});
+  way["aeroway"="aerodrome"](${bb});
+);
+out tags geom;`;
 }
 
 /* Ray casting point-in-polygon on [{lat, lon}] rings. */
@@ -8017,7 +8024,7 @@ function scoreCandidate(c) {
   const why = [];
   if (!c.businessInside) {
     score += 20;
-    why.push('No business, office or school is mapped inside it');
+    why.push('No business, office, school or active campus is mapped at it');
   }
   const sqftArea = Math.round(c.area * 10.7639);
   if (c.area >= 5000) {
@@ -8028,7 +8035,8 @@ function scoreCandidate(c) {
   }
   if (CLEARLY_NONRESIDENTIAL.test(c.tags.building || '')) {
     score += 5;
-    why.push(`Mapped as a ${c.tags.building.replace(/_/g, ' ')} building`);
+    const b = c.tags.building.replace(/_/g, ' ');
+    why.push(`Mapped as ${/^[aeiou]/i.test(b) ? 'an' : 'a'} ${b} building`);
   }
   if (c.sat) {
     if (c.sat.roofGreen > 0.12) {
@@ -8090,9 +8098,15 @@ async function runFinder() {
     const buildings = [];
     const pois = [];
     const resAreas = [];
+    const activeAreas = [];
     for (const el of json.elements || []) {
       const t = el.tags || {};
+      const lifecycle = Object.keys(t).some((k) => /^(disused|abandoned):/.test(k) && t[k] !== 'no');
       if (t.landuse === 'residential') resAreas.push(...ringsOf(el));
+      else if ((t.amenity || t.landuse || t.aeroway) && !t.building && el.type !== 'node' && (Array.isArray(el.geometry) || Array.isArray(el.members))) {
+        // Grounds of an active school, hospital, church, base or building site: buildings inside are in use.
+        if (!lifecycle) activeAreas.push(...ringsOf(el));
+      }
       else if (t.building && el.type === 'way' && Array.isArray(el.geometry)) buildings.push(el);
       else if (el.center || el.lat != null) pois.push({ lat: el.lat ?? el.center.lat, lon: el.lon ?? el.center.lon });
     }
@@ -8107,6 +8121,7 @@ async function runFinder() {
       const t = el.tags || {};
       const id = `way/${el.id}`;
       if (S.byId.has(id)) continue;                         // already a spot
+      if (/^(construction|proposed)$/.test(t.building || '') || t.construction) continue;
       if (t.shop || t.amenity || t.office || t.craft || t.healthcare || t.tourism || t.opening_hours || t.website) continue;
       const ring = el.geometry.filter(Boolean).map((p) => ({ lat: p.lat, lon: p.lon }));
       if (ring.length < 4) continue;
@@ -8118,7 +8133,8 @@ async function runFinder() {
       if (inResidential && !CLEARLY_NONRESIDENTIAL.test(t.building || '')) continue;
       // A business inside the footprint, or right next to its centre, means it's in use.
       const nearPois = poiIdx.near(cen.lat, cen.lon, Math.sqrt(area) / 2 + 20);
-      const businessInside = nearPois.some(({ item, d }) => pointInRing(item.lat, item.lon, ring) || d < 25);
+      const inActiveGrounds = activeAreas.some((r) => pointInRing(cen.lat, cen.lon, r));
+      const businessInside = inActiveGrounds || nearPois.some(({ item, d }) => pointInRing(item.lat, item.lon, ring) || d < 25);
       const civ = civIdx.near(cen.lat, cen.lon, S.settings.radius + Math.min(120, Math.sqrt(area) / 2));
       cands.push({
         id, ring, area, lat: cen.lat, lon: cen.lon, tags: t, businessInside,
